@@ -547,6 +547,20 @@ export function loadUniverse(): UniverseData {
     ) {
       return buildDefaultUniverse();
     }
+    const committed = committedUniverseRaw as Partial<UniverseData>;
+    const committedTs = committed.updatedAt ? Date.parse(committed.updatedAt) : NaN;
+    const localTs = parsed.updatedAt ? Date.parse(parsed.updatedAt) : NaN;
+    if (
+      Number.isFinite(committedTs) &&
+      Array.isArray(committed.teams) &&
+      committed.teams.length > 0 &&
+      (!Number.isFinite(localTs) || committedTs > localTs)
+    ) {
+      const refreshed = buildDefaultUniverse();
+      saveUniverse(refreshed);
+      return refreshed;
+    }
+
     const hydrated: UniverseData = {
       version: parsed.version ?? 1,
       updatedAt: parsed.updatedAt ?? new Date().toISOString(),
