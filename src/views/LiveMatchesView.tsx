@@ -348,6 +348,14 @@ export function LiveMatchesView({
   const [isRecording, setIsRecording] = useState(false);
   const [recordingUrl, setRecordingUrl] = useState<string | null>(null);
   const [recordingFilename, setRecordingFilename] = useState<string>('tenika-jogo.webm');
+  const finalizeTimerRef = useRef<number | null>(null);
+
+  const clearFinalizeTimer = useCallback(() => {
+    if (finalizeTimerRef.current !== null) {
+      window.clearTimeout(finalizeTimerRef.current);
+      finalizeTimerRef.current = null;
+    }
+  }, []);
 
   const handleCanvasReady = useCallback((canvas: HTMLCanvasElement | null) => {
     pitchCanvasRef.current = canvas;
@@ -649,6 +657,7 @@ export function LiveMatchesView({
 
   useEffect(() => {
     return () => {
+      clearFinalizeTimer();
       matchAudio.updateCrowdAmbience(false, 0.5, false);
       stopRecording();
       stopYouTubeRelayOnly();
@@ -657,7 +666,7 @@ export function LiveMatchesView({
         return null;
       });
     };
-  }, [stopRecording, stopYouTubeRelayOnly, cleanupRecordingUrl]);
+  }, [clearFinalizeTimer, stopRecording, stopYouTubeRelayOnly, cleanupRecordingUrl]);
 
   // Keep live match no-draw flag synced when user toggles it before kickoff
   useEffect(() => {
@@ -676,6 +685,7 @@ export function LiveMatchesView({
 
   const resetMatch = useCallback(
     (home: Team, away: Team, hTac: TeamTactics, aTac: TeamTactics) => {
+      clearFinalizeTimer();
       matchAudio.updateCrowdAmbience(false, 0.5, false);
       stopRecording();
       stopYouTubeRelayOnly();
@@ -693,7 +703,7 @@ export function LiveMatchesView({
       setSnapshot(takeSnapshot(simRef.current));
       setRenderNonce((n) => n + 1);
     },
-    [tuning, effectiveNoDraw, stopRecording, stopYouTubeRelayOnly, cleanupRecordingUrl]
+    [tuning, effectiveNoDraw, clearFinalizeTimer, stopRecording, stopYouTubeRelayOnly, cleanupRecordingUrl]
   );
 
   const handleTuningChange = (patch: Partial<SimTuning>) => {
@@ -767,8 +777,13 @@ export function LiveMatchesView({
           setIsRunning(false);
           matchAudio.updateCrowdAmbience(false, 0.5, false);
           if (st.phase === 'fulltime') {
-            stopRecording();
-            void stopYouTubeBroadcast();
+            // Keep recording & live stream running 6.5s so walk-off animation + final stats card are captured!
+            clearFinalizeTimer();
+            finalizeTimerRef.current = window.setTimeout(() => {
+              finalizeTimerRef.current = null;
+              stopRecording();
+              void stopYouTubeBroadcast();
+            }, 6500);
           }
           setRenderNonce((n) => n + 1);
           return;
@@ -779,7 +794,7 @@ export function LiveMatchesView({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isRunning, speed, stopRecording, stopYouTubeBroadcast]);
+  }, [isRunning, speed, clearFinalizeTimer, stopRecording, stopYouTubeBroadcast]);
 
   const handleHomeTacticsChange = (next: TeamTactics) => {
     setHomeTactics(next);

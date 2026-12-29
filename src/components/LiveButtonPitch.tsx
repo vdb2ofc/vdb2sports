@@ -34,10 +34,14 @@ interface LiveButtonPitchProps {
   onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
 }
 
+const VIDEO_W = 1280;
+const VIDEO_H = 720;
 const PAD_X = 7.4;
 const PAD_Y = 7.0;
 const WORLD_W = PITCH_W + PAD_X * 2;
 const WORLD_H = PITCH_H + PAD_Y * 2;
+const TUNNEL_X = PITCH_W / 2;
+const TUNNEL_Y = PITCH_H + 5.2;
 
 interface StandSeat {
   x: number;
@@ -359,6 +363,11 @@ export function LiveButtonPitch({
   } | null>(null);
   const camRef = useRef({ zoom: 1, focusX: PITCH_W / 2, focusY: PITCH_H / 2 });
   const logoCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const exitAnimRef = useRef<{
+    phase: MatchSimState['phase'] | null;
+    startedAt: number;
+    starts: Map<string, { x: number; y: number }>;
+  }>({ phase: null, startedAt: 0, starts: new Map() });
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedInfo, setSelectedInfo] = useState<{
@@ -395,14 +404,32 @@ export function LiveButtonPitch({
 
     const draw = (now: number) => {
       const state = simRef.current;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const rect = canvas.getBoundingClientRect();
-      const targetW = Math.max(320, Math.round(rect.width * dpr));
-      const targetH = Math.max(210, Math.round(rect.height * dpr));
+      // Lock internal resolution to standard 16:9 HD video (1280x720) for recordings & YouTube Live
+      const targetW = VIDEO_W;
+      const targetH = VIDEO_H;
+      const dpr = 1;
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
+
+      // Track halftime/fulltime players walking off to tunnel animation
+      const exitAnim = exitAnimRef.current;
+      if (state.phase === 'halftime' || state.phase === 'fulltime') {
+        if (exitAnim.phase !== state.phase) {
+          exitAnim.phase = state.phase;
+          exitAnim.startedAt = now;
+          exitAnim.starts = new Map();
+          state.players.forEach((p) => {
+            exitAnim.starts.set(p.id, { x: p.x, y: p.y });
+          });
+        }
+      } else if (exitAnim.phase !== null) {
+        exitAnim.phase = null;
+        exitAnim.starts.clear();
+      }
+      const exitElapsedSec =
+        exitAnim.phase !== null ? Math.max(0, (now - exitAnim.startedAt) / 1000) : 0;
 
       const scaleX = targetW / WORLD_W;
       const scaleY = targetH / WORLD_H;
@@ -481,6 +508,26 @@ export function LiveButtonPitch({
 
       // Blit cached static pitch & stadium bowl
       ctx.drawImage(pitchCacheRef.current.canvas, 0, 0);
+
+      // Draw subtle players' tunnel at bottom-center (used during halftime/fulltime walk-off)
+      {
+        const tunW = 8.4;
+        const tunH = 5.4;
+        ctx.save();
+        ctx.fillStyle = '#090D16';
+        ctx.beginPath();
+        ctx.roundRect(tx(TUNNEL_X - tunW / 2), ty(PITCH_H + 1.5), ts(tunW), ts(tunH), ts(0.6));
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = Math.max(1.2, ts(0.18));
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.font = `800 ${Math.max(8, Math.round(ts(0.92)))}px "Inter", system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('TÚNEL', tx(TUNNEL_X), ty(PITCH_H + 3.1));
+        ctx.restore();
+      }
 
       // Draw animated spectators in all 4 stadium stands!
       const isPenGoal =
@@ -679,16 +726,40 @@ export function LiveButtonPitch({
         }
       }
 
-      // Draw button tokens (with automatic kit clash contrast fallback!)
+      // Draw button tokens (with automatic kit clash contrast fallback + tunnel walk-off animation!)
       const drawButton = (p: ButtonPlayer) => {
         if (p.sentOff) return;
+        let drawX = p.x;
+        let drawY = p.y;
+        let alpha = 1;
+        if (exitAnim.phase === 'halftime' || exitAnim.phase === 'fulltime') {
+          const start = exitAnim.starts.get(p.id) ?? { x: p.x, y: p.y };
+          // Stagger each player slightly so they walk off naturally toward the tunnel
+          const stagger = (p.slotIndex + (p.side === 'away' ? 1.5 : 0)) * 0.16;
+          const tWalk = Math.max(0, Math.min(1, (exitElapsedSec - stagger) / 3.2));
+          const ease = tWalk * tWalk * (3 - 2 * tWalk);
+          drawX = start.x + (TUNNEL_X - start.x) * ease;
+          drawY = start.y + (TUNNEL_Y - start.y) * ease;
+          // Subtle walking bob while leaving the pitch
+          if (tWalk > 0 && tWalk < 1) {
+            drawY -= Math.abs(Math.sin(exitElapsedSec * 9 + p.slotIndex)) * 0.25;
+          }
+          // Fade out smoothly once entering the tunnel
+          if (tWalk > 0.72) {
+            alpha = Math.max(0, 1 - (tWalk - 0.72) / 0.28);
+          }
+          if (alpha <= 0.02) return;
+        }
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
         const team = p.side === 'home' ? state.homeTeam : state.awayTeam;
         const useAlt = p.side === 'away' && state.awayKitClash;
         const faceColor = useAlt ? team.c2 || '#1E293B' : team.c1 || '#FFFFFF';
         const rimColor = useAlt ? team.c1 || '#38BDF8' : team.c2 || '#2B2113';
 
-        const px = tx(p.x);
-        const py = ty(p.y);
+        const px = tx(drawX);
+        const py = ty(drawY);
         const r = ts(BUTTON_RADIUS);
         const isOwner = state.ball.ownerId === p.id;
         const isSelected = opts.selectedId === p.id;
@@ -840,6 +911,7 @@ export function LiveButtonPitch({
           ctx.fillText(p.actionTag, px, by + th / 2 + 0.5);
           ctx.restore();
         }
+        ctx.restore();
       };
 
       for (let i = 0; i < state.players.length; i++) {
@@ -1178,73 +1250,352 @@ export function LiveButtonPitch({
         ctx.restore();
       }
 
-      // Draw celebratory club pulse on canvas during 10s goal celebration so it is also captured in video recording!
+      // Helper to load CORS-safe logos directly onto canvas for live stream & recording
+      const getLogoImg = (url?: string): HTMLImageElement | null => {
+        if (!url) return null;
+        const cache = logoCacheRef.current;
+        let img = cache.get(url);
+        if (!img) {
+          img = new Image();
+          if (/^https?:\/\//i.test(url)) img.crossOrigin = 'anonymous';
+          img.src = url;
+          cache.set(url, img);
+        }
+        return img.complete && img.naturalWidth > 0 ? img : null;
+      };
+
+      const drawEmblemCircle = (
+        cx: number,
+        cy: number,
+        diameter: number,
+        logoUrl: string | undefined,
+        c1: string,
+        shortText: string,
+        ringColor = 'rgba(255,255,255,0.85)',
+        ringW = 2.5
+      ) => {
+        const r = diameter / 2;
+        const img = getLogoImg(logoUrl);
+        ctx.save();
+        ctx.fillStyle = img ? '#FFFFFF' : c1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = ringW;
+        ctx.stroke();
+        if (img) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * 0.9, 0, Math.PI * 2);
+          ctx.clip();
+          const fit = Math.min((diameter * 0.82) / img.naturalWidth, (diameter * 0.82) / img.naturalHeight);
+          const dw = img.naturalWidth * fit;
+          const dh = img.naturalHeight * fit;
+          ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+        } else {
+          ctx.fillStyle = textOn(c1);
+          ctx.font = `900 ${Math.max(9, Math.round(r * 0.68))}px "Inter", system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(shortText.slice(0, 3).toUpperCase(), cx, cy + 1);
+        }
+        ctx.restore();
+      };
+
+      // FULL 10-SECOND CLUB-BRANDED GOAL CELEBRATION CARD (drawn ON canvas -> visible in site, recording & YouTube Live!)
       if (state.phase === 'goal_celebration') {
         const gTeam = state.lastGoalSide === 'away' ? state.awayTeam : state.homeTeam;
         const c1 = gTeam.c1 || '#FFC72C';
         const c2 = gTeam.c2 || '#0F172A';
-        const onC1 = textOn(c1);
         const frac = Math.max(0, Math.min(1, state.pauseTimer / GOAL_CELEBRATION_SEC));
-        const cardW = Math.min(targetW * 0.72, ts(44));
-        const cardH = Math.max(64, ts(10.5));
+        const cleanDetail = state.lastGoalText.replace(/^GOLO!\s*/i, '');
+        const pulse = 1 + Math.sin(now * 0.008) * 0.025;
+
+        const cardW = 540;
+        const cardH = 264;
         const cardX = (targetW - cardW) / 2;
-        const cardY = targetH - cardH - Math.max(14, ts(3.2));
+        const cardY = (targetH - cardH) / 2;
 
         ctx.save();
+        // Subtle spotlight backdrop dim
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.34)';
+        ctx.fillRect(0, 0, targetW, targetH);
+
+        // Pulse scale around card center
+        ctx.translate(targetW / 2, targetH / 2);
+        ctx.scale(pulse, pulse);
+        ctx.translate(-targetW / 2, -targetH / 2);
+
+        // Shadow + Club color gradient card
+        ctx.shadowColor = 'rgba(0,0,0,0.55)';
+        ctx.shadowBlur = 32;
+        ctx.shadowOffsetY = 10;
         const grad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
         grad.addColorStop(0, c1);
         grad.addColorStop(1, c2);
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.roundRect(cardX, cardY, cardW, cardH, ts(1.8));
+        ctx.roundRect(cardX, cardY, cardW, cardH, 28);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,0.88)';
-        ctx.lineWidth = Math.max(2, ts(0.32));
+
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+
+        // Readability veil
+        ctx.fillStyle = 'rgba(10,14,22,0.32)';
+        ctx.beginPath();
+        ctx.roundRect(cardX, cardY, cardW, cardH, 28);
+        ctx.fill();
+
+        // Crisp white border
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.roundRect(cardX, cardY, cardW, cardH, 28);
         ctx.stroke();
 
-        // Dark readability veil for mixed club colors
-        ctx.fillStyle = 'rgba(10,14,22,0.28)';
-        ctx.beginPath();
-        ctx.roundRect(cardX, cardY, cardW, cardH, ts(1.8));
-        ctx.fill();
+        // Club logo/emblem centered at top
+        drawEmblemCircle(
+          targetW / 2,
+          cardY + 62,
+          78,
+          gTeam.logoUrl,
+          c1,
+          gTeam.short || gTeam.name,
+          'rgba(255,255,255,0.92)',
+          4
+        );
 
+        // Big GOLO! headline
         ctx.fillStyle = '#FFFFFF';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = `900 ${Math.max(18, Math.round(ts(3.3)))}px "Inter", system-ui, sans-serif`;
+        ctx.shadowColor = 'rgba(0,0,0,0.45)';
+        ctx.shadowBlur = 10;
+        ctx.font = '900 54px "Inter", system-ui, sans-serif';
         ctx.fillText(
           lang === 'en' ? 'GOAL!' : lang === 'es' ? '¡GOL!' : 'GOLO!',
           targetW / 2,
-          cardY + cardH * 0.34
+          cardY + 136
         );
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
 
-        ctx.font = `800 ${Math.max(10, Math.round(ts(1.45)))}px "Inter", system-ui, sans-serif`;
-        ctx.fillStyle = onC1 === '#FFFFFF' ? 'rgba(255,255,255,0.96)' : '#FFFFFF';
-        ctx.fillText(
-          `${gTeam.name} · ${state.homeScore}–${state.awayScore}`,
-          targetW / 2,
-          cardY + cardH * 0.67
-        );
+        // Club name
+        ctx.font = '800 20px "Inter", system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.96)';
+        ctx.fillText(gTeam.name, targetW / 2, cardY + 174);
 
-        // Countdown bar
-        const pad = ts(1.6);
-        const bw = cardW - pad * 2;
-        const bh = Math.max(3, ts(0.45));
-        ctx.fillStyle = 'rgba(255,255,255,0.28)';
-        ctx.fillRect(cardX + pad, cardY + cardH - bh - ts(0.7), bw, bh);
+        // Scorer & score dark pill
+        ctx.font = '700 15px "Inter", system-ui, sans-serif';
+        const detText = cleanDetail.slice(0, 56);
+        const detW = Math.min(cardW - 56, Math.max(220, ctx.measureText(detText).width + 36));
+        ctx.fillStyle = 'rgba(0,0,0,0.52)';
+        ctx.beginPath();
+        ctx.roundRect(targetW / 2 - detW / 2, cardY + 194, detW, 32, 16);
+        ctx.fill();
         ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(cardX + pad, cardY + cardH - bh - ts(0.7), bw * frac, bh);
+        ctx.fillText(detText, targetW / 2, cardY + 210);
+
+        // 10s countdown progress bar
+        const pad = 34;
+        const bw = cardW - pad * 2;
+        const bh = 8;
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.beginPath();
+        ctx.roundRect(cardX + pad, cardY + cardH - 22, bw, bh, 4);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.roundRect(cardX + pad, cardY + cardH - 22, bw * frac, bh, 4);
+        ctx.fill();
+
         ctx.restore();
       }
 
-      // Throttled HUD sync (~8 Hz during goal celebration for smooth countdown bar)
-      if (now - lastHudSync > (state.phase === 'goal_celebration' ? 120 : 240)) {
-        lastHudSync = now;
-        if (state.phase === 'goal_celebration') {
-          setGoalTimerLeft(Math.max(0, state.pauseTimer));
-        } else {
-          setGoalTimerLeft(0);
+      // HALFTIME & FULLTIME SCORE + MATCH STATS BOARD (drawn ON canvas -> visible in site, recording & YouTube Live!)
+      if (state.phase === 'halftime' || state.phase === 'fulltime') {
+        const panelAlpha = Math.max(0, Math.min(1, (exitElapsedSec - 0.55) / 0.8));
+        if (panelAlpha > 0.02) {
+          const isHT = state.phase === 'halftime';
+          const hTeam = state.homeTeam;
+          const aTeam = state.awayTeam;
+          const hC1 = hTeam.c1 || '#1E293B';
+          const hC2 = hTeam.c2 || '#FFC72C';
+          const aC1 = state.awayKitClash ? aTeam.c2 || '#0284C7' : aTeam.c1 || '#0284C7';
+          const aC2 = state.awayKitClash ? aTeam.c1 || '#FFFFFF' : aTeam.c2 || '#FFFFFF';
+
+          const boardW = 680;
+          const boardH = 442;
+          const bxCard = (targetW - boardW) / 2;
+          const byCard = isHT ? (targetH - boardH) / 2 - 22 : (targetH - boardH) / 2;
+
+          ctx.save();
+          ctx.globalAlpha = panelAlpha;
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.52)';
+          ctx.fillRect(0, 0, targetW, targetH);
+
+          // Main card container
+          ctx.shadowColor = 'rgba(0,0,0,0.55)';
+          ctx.shadowBlur = 30;
+          ctx.shadowOffsetY = 10;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+          ctx.beginPath();
+          ctx.roundRect(bxCard, byCard, boardW, boardH, 24);
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+
+          // White top scoreboard header section
+          const hdrH = 120;
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(bxCard, byCard, boardW, boardH, 24);
+          ctx.clip();
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(bxCard, byCard, boardW, hdrH);
+
+          // Left & right uniform color stripes on white header
+          ctx.fillStyle = hC1;
+          ctx.fillRect(bxCard, byCard, 18, hdrH);
+          ctx.fillStyle = hC2;
+          ctx.fillRect(bxCard + 18, byCard, 5, hdrH);
+          ctx.fillStyle = aC1;
+          ctx.fillRect(bxCard + boardW - 18, byCard, 18, hdrH);
+          ctx.fillStyle = aC2;
+          ctx.fillRect(bxCard + boardW - 23, byCard, 5, hdrH);
+          ctx.restore();
+
+          // Border around entire stats board
+          ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(bxCard, byCard, boardW, boardH, 24);
+          ctx.stroke();
+
+          // Header title badge (INTERVALO · 30:00 / FINAL DO JOGO · 60:00)
+          const titleLabel = isHT ? 'INTERVALO · 30:00' : 'FINAL DO JOGO · 60:00';
+          ctx.fillStyle = '#0F172A';
+          ctx.beginPath();
+          ctx.roundRect(targetW / 2 - 110, byCard + 12, 220, 24, 12);
+          ctx.fill();
+          ctx.fillStyle = '#FFC72C';
+          ctx.font = '900 11px "Inter", system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(titleLabel, targetW / 2, byCard + 24);
+
+          // Home logo + abbr
+          const hdrMidY = byCard + 72;
+          drawEmblemCircle(bxCard + 76, hdrMidY, 54, hTeam.logoUrl, hC1, hTeam.short, 'rgba(15,23,42,0.18)', 2);
+          ctx.fillStyle = '#0F172A';
+          ctx.font = '900 20px "Inter", system-ui, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText((hTeam.short || hTeam.name.slice(0, 3)).toUpperCase(), bxCard + 114, hdrMidY + 1);
+
+          // Away logo + abbr
+          drawEmblemCircle(bxCard + boardW - 76, hdrMidY, 54, aTeam.logoUrl, aC1, aTeam.short, 'rgba(15,23,42,0.18)', 2);
+          ctx.fillStyle = '#0F172A';
+          ctx.font = '900 20px "Inter", system-ui, sans-serif';
+          ctx.textAlign = 'right';
+          ctx.fillText((aTeam.short || aTeam.name.slice(0, 3)).toUpperCase(), bxCard + boardW - 114, hdrMidY + 1);
+
+          // Center Score
+          ctx.fillStyle = '#0F172A';
+          ctx.beginPath();
+          ctx.roundRect(targetW / 2 - 86, hdrMidY - 29, 172, 58, 14);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '900 38px "Inter", system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(
+            `${state.homeScore} – ${state.awayScore}`,
+            targetW / 2,
+            hdrMidY + (state.penaltyShootout ? -6 : 1)
+          );
+          if (state.penaltyShootout) {
+            ctx.fillStyle = '#FFC72C';
+            ctx.font = '800 12px "Inter", system-ui, sans-serif';
+            ctx.fillText(
+              `Penáltis: ${state.penaltyShootout.homeScore}–${state.penaltyShootout.awayScore}`,
+              targetW / 2,
+              hdrMidY + 18
+            );
+          }
+
+          // Match Stats Rows
+          const totalPoss = state.stats.home.possessionSec + state.stats.away.possessionSec;
+          const hPoss = totalPoss > 0 ? Math.round((state.stats.home.possessionSec / totalPoss) * 100) : 50;
+          const aPoss = 100 - hPoss;
+          const rows: Array<{
+            label: string;
+            hv: number;
+            av: number;
+            hd: string;
+            ad: string;
+          }> = [
+            { label: 'POSSE DE BOLA', hv: hPoss, av: aPoss, hd: `${hPoss}%`, ad: `${aPoss}%` },
+            { label: 'REMATES', hv: state.stats.home.shots, av: state.stats.away.shots, hd: String(state.stats.home.shots), ad: String(state.stats.away.shots) },
+            { label: 'NO ALVO', hv: state.stats.home.shotsOnTarget, av: state.stats.away.shotsOnTarget, hd: String(state.stats.home.shotsOnTarget), ad: String(state.stats.away.shotsOnTarget) },
+            { label: 'PASSES CERTOS', hv: state.stats.home.passesCompleted, av: state.stats.away.passesCompleted, hd: `${state.stats.home.passesCompleted}/${state.stats.home.passes}`, ad: `${state.stats.away.passesCompleted}/${state.stats.away.passes}` },
+            { label: 'CANTOS', hv: state.stats.home.corners, av: state.stats.away.corners, hd: String(state.stats.home.corners), ad: String(state.stats.away.corners) },
+            { label: 'DEFESAS', hv: state.stats.home.saves, av: state.stats.away.saves, hd: String(state.stats.home.saves), ad: String(state.stats.away.saves) },
+            { label: 'FALTAS (5 = VERM.)', hv: state.stats.home.fouls, av: state.stats.away.fouls, hd: `${state.stats.home.fouls}${state.stats.home.reds ? ` (${state.stats.home.reds}V)` : ''}`, ad: `${state.stats.away.fouls}${state.stats.away.reds ? ` (${state.stats.away.reds}V)` : ''}` },
+          ];
+
+          const barLeft = bxCard + 48;
+          const barRight = bxCard + boardW - 48;
+          const barTotalW = barRight - barLeft;
+          let rowY = byCard + hdrH + 30;
+          const rowStep = 42;
+
+          rows.forEach((row) => {
+            const sum = row.hv + row.av;
+            const hFrac = sum > 0 ? row.hv / sum : 0.5;
+            // Numbers + label
+            ctx.font = '800 15px "Inter", system-ui, sans-serif';
+            ctx.fillStyle = '#FFFFFF';
+            ctx.textAlign = 'left';
+            ctx.fillText(row.hd, barLeft, rowY);
+            ctx.textAlign = 'right';
+            ctx.fillText(row.ad, barRight, rowY);
+
+            ctx.font = '800 11px "Inter", system-ui, sans-serif';
+            ctx.fillStyle = 'rgba(226,232,240,0.85)';
+            ctx.textAlign = 'center';
+            ctx.fillText(row.label, targetW / 2, rowY);
+
+            // Comparison bar
+            const bY = rowY + 12;
+            const bH = 7;
+            ctx.fillStyle = 'rgba(255,255,255,0.12)';
+            ctx.beginPath();
+            ctx.roundRect(barLeft, bY, barTotalW, bH, 4);
+            ctx.fill();
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.roundRect(barLeft, bY, barTotalW, bH, 4);
+            ctx.clip();
+            ctx.fillStyle = hC1 === '#FFFFFF' ? '#CBD5E1' : hC1;
+            ctx.fillRect(barLeft, bY, barTotalW * hFrac, bH);
+            ctx.fillStyle = aC1 === '#FFFFFF' ? '#FF7A1A' : aC1;
+            ctx.fillRect(barLeft + barTotalW * hFrac, bY, barTotalW * (1 - hFrac), bH);
+            ctx.restore();
+
+            rowY += rowStep;
+          });
+
+          ctx.restore();
         }
+      }
+
+      // Throttled HUD sync (~4 Hz)
+      if (now - lastHudSync > 240) {
+        lastHudSync = now;
         setBallStateChip((prev) =>
           prev === state.ball.possessionState ? prev : state.ball.possessionState
         );
@@ -1288,18 +1639,18 @@ export function LiveButtonPitch({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const cx = e.clientX - rect.left;
-    const cy = e.clientY - rect.top;
-    const scale = Math.min(rect.width / WORLD_W, rect.height / WORLD_H);
-    const offX = (rect.width - WORLD_W * scale) / 2;
-    const offY = (rect.height - WORLD_H * scale) / 2;
+    const cx = ((e.clientX - rect.left) / rect.width) * VIDEO_W;
+    const cy = ((e.clientY - rect.top) / rect.height) * VIDEO_H;
+    const scale = Math.min(VIDEO_W / WORLD_W, VIDEO_H / WORLD_H);
+    const offX = (VIDEO_W - WORLD_W * scale) / 2;
+    const offY = (VIDEO_H - WORLD_H * scale) / 2;
 
-    // Invert dynamic camera transform accurately so clicking zoomed buttons works perfectly!
+    // Invert dynamic camera transform accurately in 1280x720 coordinates
     const cam = camRef.current;
     const focusPxX = offX + (cam.focusX + PAD_X) * scale;
     const focusPxY = offY + (cam.focusY + PAD_Y) * scale;
-    const unzoomedX = (cx - rect.width / 2) / cam.zoom + focusPxX;
-    const unzoomedY = (cy - rect.height / 2) / cam.zoom + focusPxY;
+    const unzoomedX = (cx - VIDEO_W / 2) / cam.zoom + focusPxX;
+    const unzoomedY = (cy - VIDEO_H / 2) / cam.zoom + focusPxY;
     const wx = (unzoomedX - offX) / scale - PAD_X;
     const wy = (unzoomedY - offY) / scale - PAD_Y;
 
@@ -1334,7 +1685,7 @@ export function LiveButtonPitch({
         st.turfSurface === 'artificial' ? 'bg-[#242A14]' : 'bg-[#101F18]'
       }`}
     >
-      <div className="relative w-full" style={{ aspectRatio: `${WORLD_W} / ${WORLD_H}` }}>
+      <div className="relative w-full aspect-video">
         <canvas
           ref={canvasRef}
           onClick={handleCanvasClick}
@@ -1394,56 +1745,7 @@ export function LiveButtonPitch({
           </div>
         )}
 
-        {st.phase === 'goal_celebration' && (() => {
-          const gTeam = st.lastGoalSide === 'away' ? st.awayTeam : st.homeTeam;
-          const pct = Math.max(
-            0,
-            Math.min(100, ((goalTimerLeft || st.pauseTimer) / GOAL_CELEBRATION_SEC) * 100)
-          );
-          const cleanDetail = st.lastGoalText.replace(/^GOLO!\s*/i, '');
-          return (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
-              <div
-                className="relative w-full max-w-md overflow-hidden rounded-3xl p-5 text-center shadow-2xl ring-4 ring-white/85 animate-pulse"
-                style={{
-                  background: `linear-gradient(135deg, ${gTeam.c1 || '#FFC72C'}, ${gTeam.c2 || '#0F172A'})`,
-                  animationDuration: '1.8s',
-                }}
-              >
-                <div className="absolute inset-0 bg-black/28" />
-                <div className="relative z-10 flex flex-col items-center gap-2 text-white">
-                  {gTeam.logoUrl ? (
-                    <img
-                      src={gTeam.logoUrl}
-                      alt={gTeam.name}
-                      className="h-16 w-16 rounded-full bg-white/95 object-contain p-1.5 shadow-xl ring-4 ring-white/75"
-                    />
-                  ) : (
-                    <span
-                      className="inline-flex h-16 w-16 items-center justify-center rounded-full font-display text-xl font-black shadow-xl ring-4 ring-white/75"
-                      style={{ backgroundColor: gTeam.c1 || '#FFC72C', color: textOn(gTeam.c1 || '#FFC72C') }}
-                    >
-                      {gTeam.short}
-                    </span>
-                  )}
-                  <div className="font-display text-4xl font-black tracking-tight drop-shadow">
-                    {lang === 'en' ? 'GOAL!' : lang === 'es' ? '¡GOL!' : 'GOLO!'}
-                  </div>
-                  <div className="text-sm font-extrabold drop-shadow-sm">{gTeam.name}</div>
-                  <div className="rounded-full bg-black/45 px-3.5 py-1 text-xs font-bold backdrop-blur-xs">
-                    {cleanDetail}
-                  </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/30">
-                    <div
-                      className="h-full bg-white transition-all duration-150"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
+        {/* Goal celebration card is now drawn directly ON the 1280x720 canvas so it appears identically on the site, recording & YouTube Live! */}
 
         {st.phase === 'penalties' && st.penaltyShootout && (() => {
           const ps = st.penaltyShootout;
@@ -1490,19 +1792,11 @@ export function LiveButtonPitch({
         })()}
 
         {st.phase === 'halftime' && onStartKickoff && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/45 p-4 text-center backdrop-blur-[1px]">
-            <div className="rounded-2xl bg-black/75 px-6 py-4 text-white">
-              <div className="text-xs font-bold uppercase tracking-wider text-[var(--yellow)]">
-                {lang === 'en' ? 'Half-time' : lang === 'es' ? 'Descanso' : 'Intervalo'}
-              </div>
-              <div className="mt-1 font-mono-num text-3xl font-extrabold">
-                {st.homeTeam.short} {st.homeScore}–{st.awayScore} {st.awayTeam.short}
-              </div>
-            </div>
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center p-2">
             <button
               type="button"
               onClick={onStartKickoff}
-              className="rounded-2xl bg-[var(--yellow)] px-6 py-2.5 font-display text-sm font-extrabold text-[var(--on-accent)] shadow-xl hover:brightness-95 cursor-pointer"
+              className="pointer-events-auto rounded-2xl bg-[var(--yellow)] px-7 py-2.5 font-display text-sm font-extrabold text-[var(--on-accent)] shadow-2xl ring-2 ring-white/70 hover:brightness-95 cursor-pointer"
             >
               {lang === 'en' ? 'Start 2nd half' : lang === 'es' ? 'Iniciar 2.ª parte' : 'Iniciar 2.ª parte'}
             </button>
