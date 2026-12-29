@@ -7,7 +7,7 @@ import { CompInlineTag } from '../components/Badges';
 interface NewsViewProps {
   universe: UniverseData;
   lang: Lang;
-  onOpenNewsManager: () => void;
+  onOpenNewsManager?: () => void;
 }
 
 export function NewsView({ universe, lang, onOpenNewsManager }: NewsViewProps) {
@@ -42,13 +42,15 @@ export function NewsView({ universe, lang, onOpenNewsManager }: NewsViewProps) {
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            onClick={onOpenNewsManager}
-            className="rounded-xl bg-[var(--yellow)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] hover:brightness-95 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            {L.manager.addCustomNews}
-          </button>
+          {onOpenNewsManager && (
+            <button
+              type="button"
+              onClick={onOpenNewsManager}
+              className="rounded-xl bg-[var(--yellow)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] hover:brightness-95 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {L.manager.addCustomNews}
+            </button>
+          )}
         </div>
       </div>
 

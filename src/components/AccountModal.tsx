@@ -32,6 +32,7 @@ interface AccountModalProps {
   lang: Lang;
   universe: UniverseData;
   onUpdateUniverse: (next: UniverseData, preserveTimestamp?: boolean) => void;
+  onOpenProfile: () => void;
   onClose: () => void;
 }
 
@@ -66,9 +67,10 @@ const LABELS = {
       'Google funciona de imediato. Para entrar com email/palavra-passe, esse método tem de estar ativo no Firebase Console.',
     openProviders: 'Ativar Email/Password',
     openDomains: 'Autorizar domínio',
-    modBadge: 'Moderador',
+    modBadge: 'Moderador Principal',
+    editProfileBtn: 'Personalizar perfil & histórico',
     modPendingVerify:
-      'Esta conta é elegível para Moderador. Confirma o teu email e clica em "Já verifiquei" para ativar a publicação pública.',
+      'A conta vdb2sports1@gmail.com é o Moderador Principal. Confirma o email e clica em "Já verifiquei" para ativar a gestão total do site.',
     publicTitle: 'Publicação no site público',
     publicDesc:
       'Publica resultados, equipas e notícias para todos os visitantes em tempo real (sem precisar de atualizar o GitHub).',
@@ -140,9 +142,10 @@ const LABELS = {
       'Google Sign-In works immediately. Email/Password must be enabled in Firebase Console first.',
     openProviders: 'Enable Email/Password',
     openDomains: 'Authorized domains',
-    modBadge: 'Moderator',
+    modBadge: 'Principal Moderator',
+    editProfileBtn: 'Customize profile & work history',
     modPendingVerify:
-      'This email qualifies as Moderator. Confirm your inbox link and click "I verified" to unlock live publishing.',
+      'vdb2sports1@gmail.com is the Principal Moderator. Confirm your inbox link and click "I verified" to unlock full site management.',
     publicTitle: 'Live public site publishing',
     publicDesc:
       'Publish results, teams, and news to all visitors immediately without pushing to GitHub.',
@@ -214,9 +217,10 @@ const LABELS = {
       'Google funciona de inmediato. Para usar Email/Contraseña, actívalo primero en Firebase Console.',
     openProviders: 'Activar Email/Password',
     openDomains: 'Dominios autorizados',
-    modBadge: 'Moderador',
+    modBadge: 'Moderador Principal',
+    editProfileBtn: 'Personalizar perfil e historial',
     modPendingVerify:
-      'Esta cuenta puede ser Moderador. Confirma tu correo y pulsa "Ya verifiqué" para activar la publicación pública.',
+      'vdb2sports1@gmail.com es el Moderador Principal. Confirma tu correo y pulsa "Ya verifiqué" para activar la gestión total.',
     publicTitle: 'Publicación en el sitio público',
     publicDesc:
       'Publica resultados, equipos y noticias para todos los visitantes al instante sin actualizar GitHub.',
@@ -291,10 +295,17 @@ function mapAuthError(err: unknown, L: typeof LABELS.pt): { message: string; cod
   return { message: L.errGeneric, code };
 }
 
-export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: AccountModalProps) {
+export function AccountModal({
+  lang,
+  universe,
+  onUpdateUniverse,
+  onOpenProfile,
+  onClose,
+}: AccountModalProps) {
   const L = LABELS[lang];
   const {
     user,
+    userProfile,
     isModerator,
     cloudMeta,
     publicMeta,
@@ -594,58 +605,72 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
 
         {user ? (
           <div className="space-y-4">
-            <div className="flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
-              {user.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt=""
-                  referrerPolicy="no-referrer"
-                  className="h-12 w-12 rounded-full object-cover ring-1 ring-black/10"
-                />
-              ) : (
-                <UserCircle2 className="h-12 w-12 text-[var(--orange)]" />
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="truncate font-display text-base font-extrabold text-[var(--ink)]">
-                    {user.displayName || user.email?.split('@')[0]}
+            <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
+              <div className="flex items-center gap-3">
+                {userProfile?.photoURL || user.photoURL ? (
+                  <img
+                    src={userProfile?.photoURL || user.photoURL || ''}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="h-12 w-12 rounded-full object-cover ring-1 ring-black/10"
+                  />
+                ) : (
+                  <UserCircle2 className="h-12 w-12 text-[var(--orange)]" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="truncate font-display text-base font-extrabold text-[var(--ink)]">
+                      {userProfile?.displayName || user.displayName || user.email?.split('@')[0]}
+                    </div>
+                    {isModerator && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[var(--yellow)] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-[var(--on-accent)]">
+                        <Shield className="h-3 w-3" />
+                        {L.modBadge}
+                      </span>
+                    )}
                   </div>
-                  {isModerator && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-[var(--yellow)] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-[var(--on-accent)]">
-                      <Shield className="h-3 w-3" />
-                      {L.modBadge}
-                    </span>
+                  <div className="truncate text-xs text-[var(--muted)]">{user.email}</div>
+                  {user.emailVerified ? (
+                    <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ok)]">
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span>{L.emailVerified}</span>
+                    </div>
+                  ) : (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="font-semibold text-[var(--orange-ink)]">{L.verifyBanner}</span>
+                      <button
+                        type="button"
+                        disabled={verifyBusy}
+                        onClick={handleResendVerify}
+                        className="font-bold text-[var(--ink)] underline disabled:opacity-50 cursor-pointer"
+                      >
+                        {L.resendVerify}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={verifyBusy}
+                        onClick={handleCheckVerify}
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 font-bold text-[var(--ink)] hover:border-[var(--orange)] disabled:opacity-50 cursor-pointer"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>{L.checkVerify}</span>
+                      </button>
+                    </div>
                   )}
                 </div>
-                <div className="truncate text-xs text-[var(--muted)]">{user.email}</div>
-                {user.emailVerified ? (
-                  <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ok)]">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    <span>{L.emailVerified}</span>
-                  </div>
-                ) : (
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="font-semibold text-[var(--orange-ink)]">{L.verifyBanner}</span>
-                    <button
-                      type="button"
-                      disabled={verifyBusy}
-                      onClick={handleResendVerify}
-                      className="font-bold text-[var(--ink)] underline disabled:opacity-50 cursor-pointer"
-                    >
-                      {L.resendVerify}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={verifyBusy}
-                      onClick={handleCheckVerify}
-                      className="inline-flex items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 font-bold text-[var(--ink)] hover:border-[var(--orange)] disabled:opacity-50 cursor-pointer"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      <span>{L.checkVerify}</span>
-                    </button>
-                  </div>
-                )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenProfile();
+                }}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] transition-colors cursor-pointer"
+              >
+                <UserCircle2 className="h-4 w-4 text-[var(--orange)]" />
+                <span>{L.editProfileBtn}</span>
+              </button>
             </div>
 
             {showPendingModNotice && (

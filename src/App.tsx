@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { Lock, Shield } from 'lucide-react';
 import { AccountModal } from './components/AccountModal';
 import { Header, type NavSection } from './components/Header';
 import {
@@ -14,7 +15,7 @@ import {
 } from './data/storage';
 import { TRANSLATIONS } from './i18n/translations';
 import { useAuth } from './lib/AuthContext';
-import { loadPublicWorld } from './lib/cloudSync';
+import { loadPublicWorld, PRINCIPAL_MODERATOR_EMAIL } from './lib/cloudSync';
 import type { Lang, Theme, UniverseData } from './types/sports';
 import { CompetitionDetailView } from './views/CompetitionDetailView';
 import { CompetitionsView } from './views/CompetitionsView';
@@ -22,6 +23,7 @@ import { DataManagerView, type ManagerSubTab } from './views/DataManagerView';
 import { HomeView } from './views/HomeView';
 import { LiveMatchesView } from './views/LiveMatchesView';
 import { NewsView } from './views/NewsView';
+import { ProfileView } from './views/ProfileView';
 import { TeamProfileView } from './views/TeamProfileView';
 import { TeamsDirectoryView } from './views/TeamsDirectoryView';
 
@@ -55,8 +57,29 @@ function getHashView(): string {
   return h || 'inicio';
 }
 
+const RESTRICTED_COPY = {
+  pt: {
+    title: 'Área reservada ao Moderador Principal',
+    body: `Apenas a conta verificada ${PRINCIPAL_MODERATOR_EMAIL} pode gerir e editar os dados oficiais do site.`,
+    cta: 'Entrar como Moderador',
+    modLink: 'Perfil do Moderador',
+  },
+  en: {
+    title: 'Restricted to Principal Moderator',
+    body: `Only the verified account ${PRINCIPAL_MODERATOR_EMAIL} can manage and edit official site data.`,
+    cta: 'Sign in as Moderator',
+    modLink: 'Moderator Profile',
+  },
+  es: {
+    title: 'Área reservada al Moderador Principal',
+    body: `Solo la cuenta verificada ${PRINCIPAL_MODERATOR_EMAIL} puede gestionar y editar los datos oficiales del sitio.`,
+    cta: 'Entrar como Moderador',
+    modLink: 'Perfil del Moderador',
+  },
+};
+
 export default function App() {
-  const { user, isModerator } = useAuth();
+  const { user, userProfile, isModerator } = useAuth();
   const [universe, setUniverse] = useState<UniverseData>(() => loadUniverse());
   const [lang, setLang] = useState<Lang>(() => getInitialLang());
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
@@ -156,6 +179,10 @@ export default function App() {
     year?: number,
     matchId?: string | null
   ) => {
+    if (!isModerator) {
+      setAccountOpen(true);
+      return;
+    }
     setManagerTarget({ subTab, compId, year, matchId: matchId ?? null, nonce: Date.now() });
     navigate('gerir');
   };
@@ -182,6 +209,7 @@ export default function App() {
               : 'inicio';
 
   const L = TRANSLATIONS[lang];
+  const R = RESTRICTED_COPY[lang];
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--ink)]">
@@ -194,12 +222,27 @@ export default function App() {
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
         branding={universe.branding}
         user={user}
+        userProfile={userProfile}
         isModerator={isModerator}
         onOpenAccount={() => setAccountOpen(true)}
       />
 
       <main className="mx-auto w-full max-w-[1160px] flex-1 px-4 pb-16 pt-6 sm:px-6 sm:pt-8">
-        {currentTeam ? (
+        {view === 'perfil' ? (
+          <ProfileView
+            lang={lang}
+            mode="self"
+            onBack={() => navigate('inicio')}
+            onRequireAuth={() => setAccountOpen(true)}
+          />
+        ) : view === 'moderador' ? (
+          <ProfileView
+            lang={lang}
+            mode="moderator"
+            onBack={() => navigate('inicio')}
+            onRequireAuth={() => setAccountOpen(true)}
+          />
+        ) : currentTeam ? (
           <TeamProfileView
             universe={universe}
             team={currentTeam}
@@ -207,10 +250,12 @@ export default function App() {
             onBack={() => navigate('clubes')}
             onSelectTeam={openTeamProfile}
             onSelectComp={(compId) => navigate(compId)}
-            onEditMatch={(compId, year, matchId) =>
-              openManager('matches', compId, year, matchId)
+            onEditMatch={
+              isModerator
+                ? (compId, year, matchId) => openManager('matches', compId, year, matchId)
+                : undefined
             }
-            onUpdateUniverse={handleUpdateUniverse}
+            onUpdateUniverse={isModerator ? handleUpdateUniverse : undefined}
             onRequireAuth={() => setAccountOpen(true)}
           />
         ) : currentComp ? (
@@ -220,16 +265,19 @@ export default function App() {
             lang={lang}
             onBack={() => navigate('competicoes')}
             onSelectTeam={openTeamProfile}
-            onEditEdition={(compId, year, matchId) =>
-              openManager('matches', compId, year, matchId ?? null)
+            onEditEdition={
+              isModerator
+                ? (compId, year, matchId) => openManager('matches', compId, year, matchId ?? null)
+                : undefined
             }
-            onUpdateUniverse={handleUpdateUniverse}
+            onUpdateUniverse={isModerator ? handleUpdateUniverse : undefined}
           />
         ) : view === 'direto' ? (
           <LiveMatchesView
             universe={universe}
             lang={lang}
-            onUpdateUniverse={handleUpdateUniverse}
+            isModerator={isModerator}
+            onUpdateUniverse={isModerator ? handleUpdateUniverse : () => {}}
             onSelectTeam={openTeamProfile}
           />
         ) : view === 'clubes' ? (
@@ -237,7 +285,7 @@ export default function App() {
             universe={universe}
             lang={lang}
             onSelectTeam={openTeamProfile}
-            onOpenTeamManager={() => openManager('teams')}
+            onOpenTeamManager={isModerator ? () => openManager('teams') : undefined}
             onRequireAuth={() => setAccountOpen(true)}
           />
         ) : view === 'competicoes' ? (
@@ -245,28 +293,48 @@ export default function App() {
             universe={universe}
             lang={lang}
             onSelectComp={(compId) => navigate(compId)}
-            onOpenTeamManager={() => openManager('teams')}
+            onOpenTeamManager={isModerator ? () => openManager('teams') : undefined}
           />
         ) : view === 'noticias' ? (
           <NewsView
             universe={universe}
             lang={lang}
-            onOpenNewsManager={() => openManager('news')}
+            onOpenNewsManager={isModerator ? () => openManager('news') : undefined}
           />
         ) : view === 'gerir' ? (
-          <DataManagerView
-            key={managerTarget.nonce}
-            universe={universe}
-            lang={lang}
-            initialSubTab={managerTarget.subTab}
-            initialCompId={managerTarget.compId}
-            initialYear={managerTarget.year}
-            initialMatchId={managerTarget.matchId}
-            onUpdateUniverse={handleUpdateUniverse}
-            onClearInitialMatch={() =>
-              setManagerTarget((prev) => ({ ...prev, matchId: null }))
-            }
-          />
+          isModerator ? (
+            <DataManagerView
+              key={managerTarget.nonce}
+              universe={universe}
+              lang={lang}
+              initialSubTab={managerTarget.subTab}
+              initialCompId={managerTarget.compId}
+              initialYear={managerTarget.year}
+              initialMatchId={managerTarget.matchId}
+              onUpdateUniverse={handleUpdateUniverse}
+              onClearInitialMatch={() =>
+                setManagerTarget((prev) => ({ ...prev, matchId: null }))
+              }
+            />
+          ) : (
+            <section className="mx-auto max-w-lg rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-8 text-center space-y-4">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--tint2)] text-[var(--orange-ink)]">
+                <Lock className="h-6 w-6" />
+              </div>
+              <h1 className="font-display text-2xl font-extrabold text-[var(--ink)]">
+                {R.title}
+              </h1>
+              <p className="text-sm leading-relaxed text-[var(--muted)]">{R.body}</p>
+              <button
+                type="button"
+                onClick={() => setAccountOpen(true)}
+                className="inline-flex items-center gap-2 rounded-xl bg-[var(--yellow)] px-5 py-2.5 text-sm font-bold text-[var(--on-accent)] hover:brightness-95 cursor-pointer"
+              >
+                <Shield className="h-4 w-4" />
+                <span>{R.cta}</span>
+              </button>
+            </section>
+          )
         ) : (
           <HomeView
             universe={universe}
@@ -274,8 +342,11 @@ export default function App() {
             onSelectComp={(compId) => navigate(compId)}
             onSelectTeam={openTeamProfile}
             onNavigate={navigate}
-            onEditMatch={(compId, year, matchId) =>
-              openManager('matches', compId, year, matchId)
+            canManage={isModerator}
+            onEditMatch={
+              isModerator
+                ? (compId, year, matchId) => openManager('matches', compId, year, matchId)
+                : undefined
             }
           />
         )}
@@ -284,13 +355,25 @@ export default function App() {
       <footer className="border-t border-[var(--line)] py-6 text-xs text-[var(--muted)]">
         <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6">
           <span>{L.notePrefix}</span>
-          <button
-            type="button"
-            onClick={() => openManager('github')}
-            className="font-semibold text-[var(--orange-ink)] hover:underline cursor-pointer whitespace-nowrap"
-          >
-            {L.manager.subTabs.github}
-          </button>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => navigate('moderador')}
+              className="inline-flex items-center gap-1 font-semibold text-[var(--ink)] hover:text-[var(--orange)] hover:underline cursor-pointer whitespace-nowrap"
+            >
+              <Shield className="h-3.5 w-3.5 text-[var(--orange)]" />
+              <span>{R.modLink}</span>
+            </button>
+            {isModerator && (
+              <button
+                type="button"
+                onClick={() => openManager('github')}
+                className="font-semibold text-[var(--orange-ink)] hover:underline cursor-pointer whitespace-nowrap"
+              >
+                {L.manager.subTabs.github}
+              </button>
+            )}
+          </div>
         </div>
       </footer>
 
@@ -299,6 +382,7 @@ export default function App() {
           lang={lang}
           universe={universe}
           onUpdateUniverse={handleUpdateUniverse}
+          onOpenProfile={() => navigate('perfil')}
           onClose={() => setAccountOpen(false)}
         />
       )}

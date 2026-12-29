@@ -340,6 +340,65 @@
         }
       },
       "required": ["id", "payload", "publishedBy", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII customizable user profile (avatar, banner, bio, specialty, location, social links, work history).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "handle": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "bannerURL": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "specialty": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "socialLinks": {
+          "type": "array",
+          "description": "Bounded list of external profile links (max 6)."
+        },
+        "workHistory": {
+          "type": "array",
+          "description": "Bounded list of work/project history items (max 25)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -377,23 +436,27 @@
     },
     "/public_world/{worldId}": {
       "schema": { "$ref": "#/entities/PublicWorld" },
-      "description": "Publicly readable sports universe metadata, writable only by verified moderators."
+      "description": "Publicly readable sports universe metadata, writable only by the principal verified moderator (vdb2sports1@gmail.com)."
     },
     "/public_world/{worldId}/competitions/{compDocId}": {
       "schema": { "$ref": "#/entities/PublicWorldRecord" },
-      "description": "Public competitions published by verified moderators."
+      "description": "Public competitions published by the principal moderator."
     },
     "/public_world/{worldId}/teams/{teamDocId}": {
       "schema": { "$ref": "#/entities/PublicWorldRecord" },
-      "description": "Public clubs and nations published by verified moderators."
+      "description": "Public clubs and nations published by the principal moderator."
     },
     "/public_world/{worldId}/editions/{editionDocId}": {
       "schema": { "$ref": "#/entities/PublicWorldRecord" },
-      "description": "Public season editions published by verified moderators."
+      "description": "Public season editions published by the principal moderator."
     },
     "/public_world/{worldId}/news/{newsDocId}": {
       "schema": { "$ref": "#/entities/PublicWorldRecord" },
-      "description": "Public custom news articles published by verified moderators."
+      "description": "Public custom news articles published by the principal moderator."
+    },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Customizable public non-PII user profile (no email) writable strictly by its owner."
     }
   }
 }

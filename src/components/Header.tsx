@@ -11,6 +11,11 @@ interface HeaderUser {
   photoURL?: string | null;
 }
 
+interface HeaderProfile {
+  displayName?: string;
+  photoURL?: string;
+}
+
 interface HeaderProps {
   activeSection: NavSection;
   onNavigate: (view: string) => void;
@@ -20,6 +25,7 @@ interface HeaderProps {
   onToggleTheme: () => void;
   branding?: SiteBranding;
   user?: HeaderUser | null;
+  userProfile?: HeaderProfile | null;
   isModerator?: boolean;
   onOpenAccount: () => void;
 }
@@ -33,6 +39,7 @@ export function Header({
   onToggleTheme,
   branding,
   user,
+  userProfile,
   isModerator,
   onOpenAccount,
 }: HeaderProps) {
@@ -49,12 +56,13 @@ export function Header({
     { key: 'competicoes', label: L.nav.competicoes },
     { key: 'clubes', label: L.nav.clubes },
     { key: 'noticias', label: L.nav.noticias },
-    { key: 'gerir', label: L.nav.gerir },
+    ...(isModerator ? [{ key: 'gerir' as NavSection, label: L.nav.gerir }] : []),
   ];
 
   const siteName = branding?.siteName?.trim() || 'Mundo Desportivo';
+  const avatarUrl = userProfile?.photoURL || user?.photoURL;
   const accountLabel = user
-    ? user.displayName || user.email?.split('@')[0] || 'Conta'
+    ? userProfile?.displayName || user.displayName || user.email?.split('@')[0] || 'Conta'
     : lang === 'en'
       ? 'Sign in'
       : lang === 'es'
@@ -163,9 +171,9 @@ export function Header({
             aria-label={accountLabel}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] transition-colors cursor-pointer whitespace-nowrap"
           >
-            {user?.photoURL ? (
+            {avatarUrl ? (
               <img
-                src={user.photoURL}
+                src={avatarUrl}
                 alt=""
                 referrerPolicy="no-referrer"
                 className="h-5 w-5 rounded-full object-cover ring-1 ring-black/10"

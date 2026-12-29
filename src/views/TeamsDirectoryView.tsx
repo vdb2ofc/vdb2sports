@@ -9,7 +9,7 @@ interface TeamsDirectoryViewProps {
   universe: UniverseData;
   lang: Lang;
   onSelectTeam: (teamId: string) => void;
-  onOpenTeamManager: () => void;
+  onOpenTeamManager?: () => void;
   onRequireAuth: () => void;
 }
 
@@ -148,14 +148,16 @@ export function TeamsDirectoryView({
           </h1>
           <p className="max-w-2xl text-sm text-[var(--muted)]">{C.subtitle}</p>
         </div>
-        <button
-          type="button"
-          onClick={onOpenTeamManager}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="h-3.5 w-3.5 text-[var(--orange)]" />
-          <span>{C.newTeam}</span>
-        </button>
+        {onOpenTeamManager && (
+          <button
+            type="button"
+            onClick={onOpenTeamManager}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5 text-[var(--orange)]" />
+            <span>{C.newTeam}</span>
+          </button>
+        )}
       </div>
 
       {/* Filters */}

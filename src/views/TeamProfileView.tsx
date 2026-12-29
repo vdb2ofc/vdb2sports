@@ -31,8 +31,8 @@ interface TeamProfileViewProps {
   onBack: () => void;
   onSelectTeam: (teamId: string) => void;
   onSelectComp: (compId: string) => void;
-  onEditMatch: (compId: string, year: number, matchId: string) => void;
-  onUpdateUniverse: (next: UniverseData) => void;
+  onEditMatch?: (compId: string, year: number, matchId: string) => void;
+  onUpdateUniverse?: (next: UniverseData) => void;
   onRequireAuth: () => void;
 }
 
@@ -359,6 +359,7 @@ export function TeamProfileView({
       honours: draftHonours.length > 0 ? draftHonours : undefined,
     };
 
+    if (!onUpdateUniverse) return;
     onUpdateUniverse({
       ...universe,
       updatedAt: new Date().toISOString(),
@@ -401,14 +402,16 @@ export function TeamProfileView({
             <span>{isFollowing ? C.following : C.follow}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={openEdit}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--yellow)] px-3.5 py-2 text-xs font-bold text-[var(--on-accent)] hover:brightness-95 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            <span>{C.editProfile}</span>
-          </button>
+          {onUpdateUniverse && (
+            <button
+              type="button"
+              onClick={openEdit}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--yellow)] px-3.5 py-2 text-xs font-bold text-[var(--on-accent)] hover:brightness-95 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              <span>{C.editProfile}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -586,7 +589,11 @@ export function TeamProfileView({
                     ed={stats.nextMatch.ed}
                     lang={lang}
                     showComp
-                    onEdit={(m) => onEditMatch(stats.nextMatch!.ed.comp.id, stats.nextMatch!.ed.year, m.id)}
+                    onEdit={
+                      onEditMatch
+                        ? (m) => onEditMatch(stats.nextMatch!.ed.comp.id, stats.nextMatch!.ed.year, m.id)
+                        : undefined
+                    }
                     onSelectTeam={onSelectTeam}
                   />
                 </section>
@@ -602,7 +609,11 @@ export function TeamProfileView({
                     ed={stats.lastMatch.ed}
                     lang={lang}
                     showComp
-                    onEdit={(m) => onEditMatch(stats.lastMatch!.ed.comp.id, stats.lastMatch!.ed.year, m.id)}
+                    onEdit={
+                      onEditMatch
+                        ? (m) => onEditMatch(stats.lastMatch!.ed.comp.id, stats.lastMatch!.ed.year, m.id)
+                        : undefined
+                    }
                     onSelectTeam={onSelectTeam}
                   />
                 </section>
@@ -638,13 +649,15 @@ export function TeamProfileView({
                     <MapPin className="h-4 w-4 text-[var(--orange)]" />
                     <span>{C.stadium}</span>
                   </h2>
-                  <button
-                    type="button"
-                    onClick={openEdit}
-                    className="text-xs font-bold text-[var(--orange-ink)] hover:underline cursor-pointer"
-                  >
-                    {C.editProfile}
-                  </button>
+                  {onUpdateUniverse && (
+                    <button
+                      type="button"
+                      onClick={openEdit}
+                      className="text-xs font-bold text-[var(--orange-ink)] hover:underline cursor-pointer"
+                    >
+                      {C.editProfile}
+                    </button>
+                  )}
                 </div>
 
                 {team.stadium ? (
@@ -725,7 +738,11 @@ export function TeamProfileView({
                   ed={rec.ed}
                   lang={lang}
                   showComp
-                  onEdit={(m) => onEditMatch(rec.ed.comp.id, rec.ed.year, m.id)}
+                  onEdit={
+                    onEditMatch
+                      ? (m) => onEditMatch(rec.ed.comp.id, rec.ed.year, m.id)
+                      : undefined
+                  }
                   onSelectTeam={onSelectTeam}
                 />
               ))}
@@ -859,13 +876,15 @@ export function TeamProfileView({
                   <Calendar className="h-4 w-4 text-[var(--orange)]" />
                   <span>{C.manualHonours}</span>
                 </h2>
-                <button
-                  type="button"
-                  onClick={openEdit}
-                  className="text-xs font-bold text-[var(--orange-ink)] hover:underline cursor-pointer"
-                >
-                  {C.editProfile}
-                </button>
+                {onUpdateUniverse && (
+                  <button
+                    type="button"
+                    onClick={openEdit}
+                    className="text-xs font-bold text-[var(--orange-ink)] hover:underline cursor-pointer"
+                  >
+                    {C.editProfile}
+                  </button>
+                )}
               </div>
               {(team.honours ?? []).length === 0 ? (
                 <p className="text-sm text-[var(--muted)]">{C.noHonours}</p>
@@ -890,7 +909,7 @@ export function TeamProfileView({
       )}
 
       {/* === Edit Profile Modal === */}
-      {editOpen && (
+      {editOpen && onUpdateUniverse && (
         <div
           role="dialog"
           aria-modal="true"

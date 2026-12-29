@@ -21,9 +21,19 @@ import {
   type PassKind,
   type SimTuning,
 } from './tacticalAI';
+import { matchAudio } from './matchAudio';
 import { ensureUniqueJerseyNumbers, hasKitClash } from './tactics';
 
 export { DEFAULT_SIM_TUNING, type DecisionAction, type SimTuning };
+
+export type TurfSurface = 'natural' | 'artificial';
+
+export function resolveTurfSurface(surface?: string): TurfSurface {
+  if (!surface) return 'natural';
+  return /artificial|sint[eé]tico|turf|astro|3g|4g/i.test(surface)
+    ? 'artificial'
+    : 'natural';
+}
 
 export const PITCH_W = TENIKA_PITCH_W;
 export const PITCH_H = TENIKA_PITCH_H;
@@ -37,7 +47,9 @@ export const CENTER_CIRCLE_R = 7;
 
 export const BUTTON_RADIUS = 1.95;
 export const BALL_RADIUS = 0.78;
-export const SIM_DURATION_SEC = 90 * 60;
+export const HALF_DURATION_SEC = 30 * 60;
+export const SIM_DURATION_SEC = 60 * 60;
+export const GOAL_CELEBRATION_SEC = 10.0;
 export const MATCH_SECONDS_PER_REAL_SEC = 4;
 
 export type Side = 'home' | 'away';
@@ -48,7 +60,30 @@ export type SimPhase =
   | 'set_piece'
   | 'goal_celebration'
   | 'halftime'
+  | 'penalties'
   | 'fulltime';
+
+export type PenaltyKickResult = 'goal' | 'saved' | 'miss';
+
+export interface PenaltyShootoutState {
+  homeKicks: PenaltyKickResult[];
+  awayKicks: PenaltyKickResult[];
+  turn: Side;
+  stage: 'approach' | 'kick' | 'result';
+  timer: number;
+  shooterId: string | null;
+  gkId: string | null;
+  aimY: number;
+  diveY: number;
+  lastResult: PenaltyKickResult | null;
+  lastBanner: string;
+  lastShooterName: string;
+  homeScore: number;
+  awayScore: number;
+  shooterIndex: { home: number; away: number };
+  suddenDeath: boolean;
+  winner: Side | null;
+}
 
 export type BallPossessionState =
   | 'loose'
@@ -151,6 +186,7 @@ export interface ButtonPlayer {
   vy: number;
   facing: number;
   stamina: number;
+  fouls: number;
   yellows: number;
   sentOff: boolean;
   kickFlash: number;
@@ -279,6 +315,19 @@ export interface MatchSimState {
   /** Recent diagnostic decision log (newest first, capped at 25) */
   decisionLog: DecisionLogEntry[];
   decisionSeq: number;
+  /** When true, tied matches at fulltime (60') proceed directly to penalties */
+  noDrawAllowed: boolean;
+  /** Pitch surface derived from home stadium configuration */
+  turfSurface: TurfSurface;
+  /** Active or completed penalty shootout state */
+  penaltyShootout: PenaltyShootoutState | null;
+  /** World coordinates where scoring team huddles during 10s goal celebration */
+  goalSpotX: number;
+  goalSpotY: number;
+  /** Smoothed home dominance ratio (0..1) controlling crowd intensity & stand bounce */
+  homeDominance: number;
+  /** True during headless fast-forward steps to avoid spamming audio */
+  silentAudio: boolean;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -390,6 +439,7 @@ function makePlayers(side: Side, tactics: TeamTactics): ButtonPlayer[] {
     vy: 0,
     facing: side === 'home' ? 0 : Math.PI,
     stamina: 1,
+    fouls: 0,
     yellows: 0,
     sentOff: false,
     kickFlash: 0,
@@ -521,11 +571,17 @@ function resetPositionsForKickoff(state: MatchSimState, kickoffSide: Side) {
   }
 }
 
+export interface CreateMatchSimOptions {
+  noDrawAllowed?: boolean;
+  turfSurface?: TurfSurface;
+}
+
 export function createMatchSim(
   homeTeam: Team,
   awayTeam: Team,
   homeTactics: TeamTactics,
-  awayTactics: TeamTactics
+  awayTactics: TeamTactics,
+  options?: CreateMatchSimOptions
 ): MatchSimState {
   const safeHomeTac: TeamTactics = {
     ...homeTactics,
@@ -575,8 +631,8 @@ export function createMatchSim(
     phase: 'prematch',
     half: 1,
     matchTimeSec: 0,
-    stoppage1: 60 + Math.floor(Math.random() * 120),
-    stoppage2: 120 + Math.floor(Math.random() * 180),
+    stoppage1: 30 + Math.floor(Math.random() * 60),
+    stoppage2: 45 + Math.floor(Math.random() * 75),
     pauseTimer: 0,
     setPiece: null,
     homeScore: 0,
@@ -606,6 +662,13 @@ export function createMatchSim(
     decisionCounters: { shoot: 0, pass: 0, carry: 0 },
     decisionLog: [],
     decisionSeq: 0,
+    noDrawAllowed: Boolean(options?.noDrawAllowed),
+    turfSurface: options?.turfSurface ?? resolveTurfSurface(homeTeam.stadiumSurface),
+    penaltyShootout: null,
+    goalSpotX: PITCH_W / 2,
+    goalSpotY: PITCH_H / 2,
+    homeDominance: 0.5,
+    silentAudio: false,
   };
 
   resetPositionsForKickoff(state, 'home');
@@ -713,11 +776,11 @@ export function startKickoff(state: MatchSimState): void {
     pushEvent(
       state,
       'kickoff',
-      `Pontapé de saída (Tenika 7×7)! Começa ${state.homeTeam.name} vs ${state.awayTeam.name}.`
+      `Pontapé de saída (Tenika 7×7 · 2×30')! Começa ${state.homeTeam.name} vs ${state.awayTeam.name}.`
     );
   } else if (state.phase === 'halftime') {
     state.half = 2;
-    state.matchTimeSec = 45 * 60;
+    state.matchTimeSec = HALF_DURATION_SEC;
     state.phase = 'playing';
     resetPositionsForKickoff(state, 'away');
     pushEvent(state, 'kickoff', 'Início da segunda parte! As equipas trocam de campo.');
@@ -725,9 +788,9 @@ export function startKickoff(state: MatchSimState): void {
 }
 
 export function skipToSecondHalf(state: MatchSimState): void {
-  if (state.half === 1 && state.phase !== 'fulltime') {
+  if (state.half === 1 && state.phase !== 'fulltime' && state.phase !== 'penalties') {
     state.half = 2;
-    state.matchTimeSec = 45 * 60;
+    state.matchTimeSec = HALF_DURATION_SEC;
     state.phase = 'playing';
     resetPositionsForKickoff(state, 'away');
     pushEvent(state, 'kickoff', 'Salto direto para o início da segunda parte.');
@@ -736,7 +799,7 @@ export function skipToSecondHalf(state: MatchSimState): void {
 
 /**
  * Headlessly fast-forwards the match until the next highlight moment
- * (shot, goal, set-piece, card, dribble highlight, halftime, or fulltime).
+ * (shot, goal, set-piece, card, dribble highlight, halftime, penalties, or fulltime).
  */
 export function skipToNextMoment(state: MatchSimState): void {
   if (state.phase === 'prematch' || state.phase === 'halftime') {
@@ -747,33 +810,40 @@ export function skipToNextMoment(state: MatchSimState): void {
 
   const startSeq = state.eventSeq;
   const maxIter = 900; // cap ~15 simulated seconds
-  for (let i = 0; i < maxIter; i++) {
-    stepMatchSim(state, 1 / 30, 1);
-    const nextPhase = state.phase as SimPhase;
-    if (
-      nextPhase === 'goal_celebration' ||
-      nextPhase === 'set_piece' ||
-      nextPhase === 'halftime' ||
-      nextPhase === 'fulltime'
-    ) {
-      break;
-    }
-    if (state.eventSeq > startSeq) {
-      const latest = state.events[0];
+  const prevSilent = state.silentAudio;
+  state.silentAudio = true;
+  try {
+    for (let i = 0; i < maxIter; i++) {
+      stepMatchSim(state, 1 / 30, 1);
+      const nextPhase = state.phase as SimPhase;
       if (
-        latest &&
-        (latest.kind === 'goal' ||
-          latest.kind === 'save' ||
-          latest.kind === 'post' ||
-          latest.kind === 'corner' ||
-          latest.kind === 'foul' ||
-          latest.kind === 'yellow' ||
-          latest.kind === 'red' ||
-          latest.kind === 'dribble')
+        nextPhase === 'goal_celebration' ||
+        nextPhase === 'set_piece' ||
+        nextPhase === 'halftime' ||
+        nextPhase === 'penalties' ||
+        nextPhase === 'fulltime'
       ) {
         break;
       }
+      if (state.eventSeq > startSeq) {
+        const latest = state.events[0];
+        if (
+          latest &&
+          (latest.kind === 'goal' ||
+            latest.kind === 'save' ||
+            latest.kind === 'post' ||
+            latest.kind === 'corner' ||
+            latest.kind === 'foul' ||
+            latest.kind === 'yellow' ||
+            latest.kind === 'red' ||
+            latest.kind === 'dribble')
+        ) {
+          break;
+        }
+      }
     }
+  } finally {
+    state.silentAudio = prevSilent;
   }
 }
 
@@ -914,6 +984,7 @@ function performShot(
   showActionTag(from, label, '#FF7A1A', 0.9);
   spawnEffect(state, 'impact_burst', from.x, from.y, '#FF7A1A', 5.8, 0.42);
   if (power > 0.55) triggerShake(state, 0.55);
+  if (!state.silentAudio) matchAudio.playKickSound();
 }
 
 function beginSetPiece(
@@ -982,15 +1053,240 @@ function handleGoal(state: MatchSimState, scoringSide: Side) {
   pushEvent(state, 'goal', state.lastGoalText, scoringSide, scorerName);
 
   state.phase = 'goal_celebration';
-  state.pauseTimer = 2.3;
+  state.pauseTimer = GOAL_CELEBRATION_SEC;
+  state.goalSpotX = scorer ? clamp(scorer.x, 8, PITCH_W - 8) : clamp(state.ball.x, 8, PITCH_W - 8);
+  state.goalSpotY = scorer ? clamp(scorer.y, 7, PITCH_H - 7) : clamp(state.ball.y, 7, PITCH_H - 7);
   state.kickoffSide = scoringSide === 'home' ? 'away' : 'home';
   state.ball.shotInFlight = false;
   state.ball.passActive = false;
   state.ball.ownerId = null;
   state.ball.possessionState = 'loose';
   state.previewPass = null;
-  spawnEffect(state, 'impact_burst', state.ball.x, state.ball.y, '#FFC72C', 11.5, 0.85);
-  triggerShake(state, 1.35);
+  spawnEffect(state, 'impact_burst', state.ball.x, state.ball.y, team.c1 || '#FFC72C', 13.5, 1.0);
+  triggerShake(state, 1.45);
+  if (!state.silentAudio) matchAudio.playGoalCelebration();
+}
+
+function pickPenaltyActors(state: MatchSimState, side: Side, index: number): { shooter: ButtonPlayer; gk: ButtonPlayer } {
+  const defSide: Side = side === 'home' ? 'away' : 'home';
+  const eligible = state.players.filter((p) => p.side === side && !p.sentOff && p.role !== 'GR');
+  const pool = eligible.length > 0 ? eligible : state.players.filter((p) => p.side === side && !p.sentOff);
+  const ordered = [...pool].sort((a, b) => {
+    const w = (r: ButtonPlayer['role']) => (r === 'AV' ? 0 : r === 'MED' ? 1 : r === 'DEF' ? 2 : 3);
+    return w(a.role) - w(b.role);
+  });
+  const shooter = ordered[index % ordered.length] ?? state.players.find((p) => p.side === side)!;
+  const gk =
+    state.players.find((p) => p.side === defSide && p.role === 'GR') ??
+    state.players.find((p) => p.side === defSide)!;
+  return { shooter, gk };
+}
+
+function stagePenaltyRound(state: MatchSimState, ps: PenaltyShootoutState): void {
+  const side = ps.turn;
+  const idx = ps.shooterIndex[side];
+  const { shooter, gk } = pickPenaltyActors(state, side, idx);
+  ps.shooterIndex[side] = idx + 1;
+  ps.shooterId = shooter.id;
+  ps.gkId = gk.id;
+  ps.stage = 'approach';
+  ps.timer = 1.25;
+  ps.lastResult = null;
+  ps.lastShooterName = shooter.name;
+  const team = getTeamObj(state, side);
+  ps.lastBanner = `${team.short} · ${shooter.name}`;
+
+  const spotX = PITCH_W - PENALTY_SPOT_X;
+  const spotY = PITCH_H / 2;
+  clearBallFlight(state);
+  state.ball.x = spotX;
+  state.ball.y = spotY;
+  state.ball.ownerId = null;
+  state.ball.possessionState = 'loose';
+  state.ball.lastTouchSide = side;
+
+  // Position shooter just behind spot, GK on goal line, everyone else along center circle
+  let hIdx = 0;
+  let aIdx = 0;
+  for (let i = 0; i < state.players.length; i++) {
+    const p = state.players[i];
+    if (p.sentOff) continue;
+    p.vx = 0;
+    p.vy = 0;
+    if (p.id === shooter.id) {
+      p.x = spotX - 4.6;
+      p.y = spotY;
+      p.facing = 0;
+    } else if (p.id === gk.id) {
+      p.x = PITCH_W - 1.5;
+      p.y = spotY;
+      p.facing = Math.PI;
+    } else {
+      const k = p.side === 'home' ? hIdx++ : aIdx++;
+      p.x = PITCH_W / 2 - 4 - (p.side === 'home' ? 0 : 3.2);
+      p.y = clamp(10 + k * 5.2, 6, PITCH_H - 6);
+      p.facing = 0;
+    }
+  }
+}
+
+function initPenaltyShootout(state: MatchSimState): void {
+  const ps: PenaltyShootoutState = {
+    homeKicks: [],
+    awayKicks: [],
+    turn: 'home',
+    stage: 'approach',
+    timer: 1.25,
+    shooterId: null,
+    gkId: null,
+    aimY: PITCH_H / 2,
+    diveY: PITCH_H / 2,
+    lastResult: null,
+    lastBanner: 'Grandes penalidades!',
+    lastShooterName: '',
+    homeScore: 0,
+    awayScore: 0,
+    shooterIndex: { home: 0, away: 0 },
+    suddenDeath: false,
+    winner: null,
+  };
+  state.penaltyShootout = ps;
+  state.phase = 'penalties';
+  state.previewPass = null;
+  pushEvent(
+    state,
+    'kickoff',
+    `Empate ${state.homeScore}–${state.awayScore} após 60'! A decisão segue diretamente para as grandes penalidades!`
+  );
+  stagePenaltyRound(state, ps);
+  if (!state.silentAudio) matchAudio.playHalftimeWhistle();
+}
+
+function checkShootoutWinner(ps: PenaltyShootoutState): Side | null {
+  const hTaken = ps.homeKicks.length;
+  const aTaken = ps.awayKicks.length;
+  if (hTaken < 5 || aTaken < 5) {
+    const hLeft = 5 - hTaken;
+    const aLeft = 5 - aTaken;
+    if (ps.homeScore > ps.awayScore + aLeft) return 'home';
+    if (ps.awayScore > ps.homeScore + hLeft) return 'away';
+    return null;
+  }
+  if (hTaken === aTaken && ps.homeScore !== ps.awayScore) {
+    return ps.homeScore > ps.awayScore ? 'home' : 'away';
+  }
+  if (hTaken === aTaken && ps.homeScore === ps.awayScore) {
+    ps.suddenDeath = true;
+  }
+  return null;
+}
+
+function stepPenaltyShootout(state: MatchSimState, dt: number): void {
+  const ps = state.penaltyShootout;
+  if (!ps) return;
+  const spotX = PITCH_W - PENALTY_SPOT_X;
+  const spotY = PITCH_H / 2;
+  const shooter = state.players.find((p) => p.id === ps.shooterId) ?? null;
+  const gk = state.players.find((p) => p.id === ps.gkId) ?? null;
+
+  ps.timer -= dt;
+
+  if (ps.stage === 'approach') {
+    if (shooter) {
+      const targetX = spotX - 1.3;
+      shooter.x += (targetX - shooter.x) * Math.min(1, dt * 3.8);
+      shooter.facing = 0;
+    }
+    if (gk) {
+      gk.y = spotY + Math.sin(performance.now() * 0.008) * 1.4;
+      gk.facing = Math.PI;
+    }
+    if (ps.timer <= 0) {
+      ps.stage = 'kick';
+      ps.timer = 0.56;
+      const aimCorner = Math.random() < 0.35 ? -1 : Math.random() < 0.7 ? 1 : 0;
+      const isMiss = Math.random() < 0.09;
+      if (isMiss) {
+        const missDir = Math.random() < 0.5 ? -1 : 1;
+        ps.aimY = spotY + missDir * (GOAL_HALF_W + 1.5 + Math.random() * 1.8);
+      } else {
+        ps.aimY = spotY + aimCorner * (GOAL_HALF_W - 1.15);
+      }
+      const diveChoice = Math.random() < 0.42 ? aimCorner : Math.random() < 0.5 ? -1 : 1;
+      ps.diveY = spotY + diveChoice * (GOAL_HALF_W - 1.0);
+      const isSaved = !isMiss && Math.abs(ps.aimY - ps.diveY) < 1.35 && Math.random() < 0.72;
+      ps.lastResult = isMiss ? 'miss' : isSaved ? 'saved' : 'goal';
+      if (shooter) shooter.kickFlash = 0.55;
+      if (!state.silentAudio) matchAudio.playKickSound();
+      spawnEffect(state, 'impact_burst', spotX, spotY, '#FFC72C', 5.2, 0.35);
+    }
+    return;
+  }
+
+  if (ps.stage === 'kick') {
+    const progress = clamp(1 - ps.timer / 0.56, 0, 1);
+    const goalTargetX = ps.lastResult === 'saved' ? PITCH_W - 1.8 : PITCH_W + 1.4;
+    state.ball.x = spotX + (goalTargetX - spotX) * progress;
+    state.ball.y = spotY + (ps.aimY - spotY) * progress;
+    state.ball.z = Math.sin(progress * Math.PI) * 1.6;
+    if (gk) {
+      gk.y = spotY + (ps.diveY - spotY) * Math.min(1, progress * 1.15);
+    }
+    if (ps.timer <= 0) {
+      ps.stage = 'result';
+      ps.timer = 1.65;
+      const side = ps.turn;
+      const team = getTeamObj(state, side);
+      const arr = side === 'home' ? ps.homeKicks : ps.awayKicks;
+      arr.push(ps.lastResult ?? 'miss');
+      if (ps.lastResult === 'goal') {
+        if (side === 'home') ps.homeScore++;
+        else ps.awayScore++;
+        ps.lastBanner = `GOLO! ${ps.lastShooterName} (${team.short})`;
+        pushEvent(state, 'goal', `Penálti convertido por ${ps.lastShooterName} (${team.short})! (${ps.homeScore}–${ps.awayScore})`, side, ps.lastShooterName);
+        spawnEffect(state, 'impact_burst', state.ball.x, state.ball.y, team.c1 || '#FFC72C', 11.0, 0.75);
+        triggerShake(state, 1.0);
+        if (!state.silentAudio) matchAudio.playGoalCelebration();
+      } else if (ps.lastResult === 'saved') {
+        ps.lastBanner = `DEFESA! ${gk?.name ?? 'GR'} trava o remate!`;
+        pushEvent(state, 'save', `DEFESA no penálti! ${gk?.name ?? 'GR'} trava o remate de ${ps.lastShooterName}!`, side === 'home' ? 'away' : 'home', gk?.name);
+        spawnEffect(state, 'impact_burst', state.ball.x, state.ball.y, '#38BDF8', 7.5, 0.5);
+        triggerShake(state, 0.7);
+        if (!state.silentAudio) matchAudio.playPenaltyMiss();
+      } else {
+        ps.lastBanner = `FALHOU! ${ps.lastShooterName} atira ao lado!`;
+        pushEvent(state, 'shot_wide', `Penálti falhado por ${ps.lastShooterName} (${team.short})!`, side, ps.lastShooterName);
+        triggerShake(state, 0.55);
+        if (!state.silentAudio) matchAudio.playPenaltyMiss();
+      }
+      if (shooter && ps.lastResult === 'goal') {
+        showActionTag(shooter, 'GOLO!', '#22C55E', 1.4);
+      } else if (gk && ps.lastResult === 'saved') {
+        showActionTag(gk, 'DEFESA!', '#38BDF8', 1.4);
+      }
+    }
+    return;
+  }
+
+  // 'result' stage
+  if (ps.timer <= 0) {
+    const winner = checkShootoutWinner(ps);
+    if (winner) {
+      ps.winner = winner;
+      const winTeam = getTeamObj(state, winner);
+      state.phase = 'fulltime';
+      pushEvent(
+        state,
+        'fulltime',
+        `Final nos penáltis! ${winTeam.name} vence (${ps.homeScore}–${ps.awayScore} gp) após ${state.homeScore}–${state.awayScore}!`,
+        winner
+      );
+      if (!state.silentAudio) matchAudio.playFulltimeWhistle();
+      return;
+    }
+    ps.turn = ps.turn === 'home' ? 'away' : 'home';
+    stagePenaltyRound(state, ps);
+  }
 }
 
 function triggerCorner(state: MatchSimState, attackingSide: Side, sideTop: boolean) {
@@ -1208,12 +1504,40 @@ export function stepMatchSim(state: MatchSimState, realDt: number, speedMul: num
     return;
   }
 
+  if (state.phase === 'penalties') {
+    stepPenaltyShootout(state, clampedRealDt);
+    return;
+  }
+
   if (state.phase === 'goal_celebration') {
     state.pauseTimer -= clampedRealDt;
     state.ball.vx *= 0.92;
     state.ball.vy *= 0.92;
     state.ball.x = clamp(state.ball.x + state.ball.vx * clampedRealDt, -1.8, PITCH_W + 1.8);
     state.ball.y = clamp(state.ball.y + state.ball.vy * clampedRealDt, 2, PITCH_H - 2);
+
+    // Scoring team players gather together around the scorer spot to celebrate!
+    const scoringSide = state.lastGoalSide ?? 'home';
+    const celebrants = state.players.filter((p) => p.side === scoringSide && !p.sentOff);
+    const orbitBase = (GOAL_CELEBRATION_SEC - state.pauseTimer) * 0.7;
+    for (let i = 0; i < state.players.length; i++) {
+      const p = state.players[i];
+      if (p.sentOff) continue;
+      if (p.side === scoringSide) {
+        const idx = celebrants.indexOf(p);
+        const angle = (idx / Math.max(1, celebrants.length)) * Math.PI * 2 + orbitBase;
+        const r = idx === 0 ? 0.8 : 4.2;
+        const tx = clamp(state.goalSpotX + Math.cos(angle) * r, 4, PITCH_W - 4);
+        const ty = clamp(state.goalSpotY + Math.sin(angle) * r, 4, PITCH_H - 4);
+        p.x += (tx - p.x) * Math.min(1, clampedRealDt * 2.4);
+        p.y += (ty - p.y) * Math.min(1, clampedRealDt * 2.4);
+        p.facing = Math.atan2(state.goalSpotY - p.y, state.goalSpotX - p.x);
+      } else {
+        p.vx *= 0.88;
+        p.vy *= 0.88;
+      }
+    }
+
     if (state.pauseTimer <= 0) {
       resetPositionsForKickoff(state, state.kickoffSide);
       state.phase = 'playing';
@@ -1309,25 +1633,38 @@ function tickPhysics(state: MatchSimState, dt: number) {
   if (state.interceptBannerTimer > 0) state.interceptBannerTimer -= dt;
   if (state.previewPassTimer > 0) state.previewPassTimer -= dt;
 
-  // Check Half-Time / Full-Time
-  if (state.half === 1 && state.matchTimeSec >= 45 * 60 + state.stoppage1) {
+  // Smooth home-team dominance EMA (0..1) from possession & pitch territory
+  const homeRightDir = attacksRight(state, 'home');
+  const territoryHome = homeRightDir ? state.ball.x / PITCH_W : 1 - state.ball.x / PITCH_W;
+  const possHome = state.ball.lastTouchSide === 'home' ? 1 : 0;
+  const targetDom = clamp(possHome * 0.56 + territoryHome * 0.44, 0.05, 0.95);
+  state.homeDominance += (targetDom - state.homeDominance) * Math.min(1, dt * 0.95);
+
+  // Check Half-Time (30') / Full-Time (60')
+  if (state.half === 1 && state.matchTimeSec >= HALF_DURATION_SEC + state.stoppage1) {
     state.phase = 'halftime';
     state.previewPass = null;
     pushEvent(
       state,
       'halftime',
-      `Intervalo! ${state.homeTeam.name} ${state.homeScore}–${state.awayScore} ${state.awayTeam.name}.`
+      `Intervalo (30')! ${state.homeTeam.name} ${state.homeScore}–${state.awayScore} ${state.awayTeam.name}.`
     );
+    if (!state.silentAudio) matchAudio.playHalftimeWhistle();
     return;
   }
-  if (state.half === 2 && state.matchTimeSec >= 90 * 60 + state.stoppage2) {
+  if (state.half === 2 && state.matchTimeSec >= SIM_DURATION_SEC + state.stoppage2) {
+    if (state.noDrawAllowed && state.homeScore === state.awayScore) {
+      initPenaltyShootout(state);
+      return;
+    }
     state.phase = 'fulltime';
     state.previewPass = null;
     pushEvent(
       state,
       'fulltime',
-      `Final da partida! ${state.homeTeam.name} ${state.homeScore}–${state.awayScore} ${state.awayTeam.name}.`
+      `Final da partida (60')! ${state.homeTeam.name} ${state.homeScore}–${state.awayScore} ${state.awayTeam.name}.`
     );
+    if (!state.silentAudio) matchAudio.playFulltimeWhistle();
     return;
   }
 
@@ -1742,69 +2079,44 @@ function tickPhysics(state: MatchSimState, dt: number) {
         state.globalTackleCooldown = 2.1;
         if (Math.random() < oppSt.foulRate * pressMul) {
           state.stats[nearestOpp.side].fouls++;
+          nearestOpp.fouls++;
           nearestOpp.decisionCooldown = 1.2;
           const { min } = formatClockPair(state.matchTimeSec);
           const team = getTeamObj(state, nearestOpp.side);
           const oppTeam = getTeamObj(state, owner.side);
-          const cardRoll = Math.random();
           let subtitle = `${oppTeam.name} · Livre`;
 
-          if (cardRoll < 0.004) {
+          // Tenika rule: NO yellow cards; 5 fouls by the same player = straight red card!
+          if (nearestOpp.fouls >= 5) {
             nearestOpp.sentOff = true;
             state.stats[nearestOpp.side].reds++;
             state.redCardEvents.push({
               team: team.id,
               player: nearestOpp.name,
               min: Math.max(1, min),
-              reason: 'direct',
+              reason: 'five_fouls',
             });
-            subtitle = `VERMELHO direto para ${nearestOpp.name} (${team.short})`;
+            subtitle = `5.ª falta! VERMELHO direto para ${nearestOpp.name} (${team.short})`;
+            showActionTag(nearestOpp, '5.ª FALTA · VERMELHO!', '#EF4444', 1.6);
             pushEvent(
               state,
               'red',
-              `CARTÃO VERMELHO direto! ${nearestOpp.name} (${team.short}) expulso!`,
+              `5.ª falta! CARTÃO VERMELHO direto para ${nearestOpp.name} (${team.short})!`,
               nearestOpp.side,
               nearestOpp.name
             );
-          } else if (cardRoll < 0.16) {
-            nearestOpp.yellows++;
-            state.stats[nearestOpp.side].yellows++;
-            if (nearestOpp.yellows >= 2) {
-              nearestOpp.sentOff = true;
-              state.stats[nearestOpp.side].reds++;
-              state.redCardEvents.push({
-                team: team.id,
-                player: nearestOpp.name,
-                min: Math.max(1, min),
-                reason: 'second_yellow',
-              });
-              subtitle = `2.º amarelo! ${nearestOpp.name} (${team.short}) expulso`;
-              pushEvent(
-                state,
-                'red',
-                `2.º amarelo e VERMELHO! ${nearestOpp.name} (${team.short}) expulso!`,
-                nearestOpp.side,
-                nearestOpp.name
-              );
-            } else {
-              subtitle = `Amarelo para ${nearestOpp.name} (${team.short})`;
-              showActionTag(nearestOpp, 'AMARELO', '#FACC15', 1.1);
-              pushEvent(
-                state,
-                'yellow',
-                `Cartão amarelo para ${nearestOpp.name} (${team.short}).`,
-                nearestOpp.side,
-                nearestOpp.name
-              );
-            }
+            if (!state.silentAudio) matchAudio.playRedCardWhistle();
           } else {
+            subtitle = `${oppTeam.name} · Livre (${nearestOpp.name}: ${nearestOpp.fouls}/5 faltas)`;
+            showActionTag(nearestOpp, `FALTA ${nearestOpp.fouls}/5`, '#F97316', 1.25);
             pushEvent(
               state,
               'foul',
-              `Falta de ${nearestOpp.name} (${team.short}) sobre ${owner.name}.`,
+              `Falta (${nearestOpp.fouls}/5) de ${nearestOpp.name} (${team.short}) sobre ${owner.name}.`,
               nearestOpp.side,
               nearestOpp.name
             );
+            if (!state.silentAudio) matchAudio.playFoulWhistle();
           }
 
           triggerShake(state, 0.45);

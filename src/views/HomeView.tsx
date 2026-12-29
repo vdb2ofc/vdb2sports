@@ -21,7 +21,8 @@ interface HomeViewProps {
   onSelectComp: (compId: string) => void;
   onSelectTeam?: (teamId: string) => void;
   onNavigate: (view: string) => void;
-  onEditMatch: (compId: string, year: number, matchId: string) => void;
+  canManage?: boolean;
+  onEditMatch?: (compId: string, year: number, matchId: string) => void;
 }
 
 export function HomeView({
@@ -30,6 +31,7 @@ export function HomeView({
   onSelectComp,
   onSelectTeam,
   onNavigate,
+  canManage = false,
   onEditMatch,
 }: HomeViewProps) {
   const L = TRANSLATIONS[lang];
@@ -87,13 +89,15 @@ export function HomeView({
               {L.heroSub}
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onNavigate('gerir')}
-                className="rounded-full bg-[var(--on-accent)] px-5 py-2.5 text-sm font-bold text-[#FFF3DA] transition-transform hover:-translate-y-0.5 cursor-pointer whitespace-nowrap"
-              >
-                {L.manageData}
-              </button>
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('gerir')}
+                  className="rounded-full bg-[var(--on-accent)] px-5 py-2.5 text-sm font-bold text-[#FFF3DA] transition-transform hover:-translate-y-0.5 cursor-pointer whitespace-nowrap"
+                >
+                  {L.manageData}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigate('competicoes')}
@@ -229,7 +233,7 @@ export function HomeView({
                 ed={ed}
                 lang={lang}
                 showComp
-                onEdit={(m) => onEditMatch(ed.comp.id, ed.year, m.id)}
+                onEdit={onEditMatch ? (m) => onEditMatch(ed.comp.id, ed.year, m.id) : undefined}
                 onSelectTeam={onSelectTeam}
               />
             ))}

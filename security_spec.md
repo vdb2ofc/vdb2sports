@@ -21,12 +21,15 @@
 11. User A writing `/users/userA/worlds/default` with `hiddenAutoNewsIds` list length `> 200` (array exhaustion).
 12. User A writing `/users/userA/worlds/default/news/n1` with non-map `payload: "string"` (value poisoning).
 13. Regular user writing `/admins/{uid}` to self-assign moderator privileges (privilege escalation).
-14. Unverified user with spoofed email `martimf179@gmail.com` (`email_verified: false`) writing `/public_world/main` (email spoofing).
-15. Non-moderator signed-in user updating or deleting `/public_world/main/teams/t1` (unauthorized public mutation).
+14. Unverified user with spoofed email `vdb2sports1@gmail.com` (`email_verified: false`) writing `/public_world/main` (email spoofing).
+15. Non-moderator signed-in user (including other verified accounts) updating or deleting `/public_world/main/teams/t1` (unauthorized public mutation).
 16. Moderator writing `/public_world/main/competitions/c1` with `publishedBy` set to another UID or missing `request.time` (integrity violation).
+17. User B editing `/profiles/userA` or listing `/profiles` to scrape users (profile hijacking / scraping).
+18. User A writing `/profiles/userA` with `workHistory` length `> 25`, `socialLinks` length `> 6`, or shadow RBAC field `isModerator: true`.
 
-## 3. Moderator & Public World Invariants
-1. **Verified Moderator Gate**: `isModerator()` strictly requires `request.auth != null && request.auth.token.email_verified == true` AND either `request.auth.token.email == 'martimf179@gmail.com'` OR `exists(/databases/$(database)/documents/admins/$(request.auth.uid))`.
+## 3. Exclusive Moderator & Public Profile Invariants
+1. **Exclusive Verified Moderator Gate**: `isModerator()` strictly requires `request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == 'vdb2sports1@gmail.com'`. No other account can modify `/public_world`.
 2. **No Self-Assigned Roles**: `/admins/{adminUid}` denies all client writes (`create`, `update`, `delete`).
 3. **Public Read / Moderator Write**: `/public_world/{worldId}` and its subcollections contain zero PII and are readable by any visitor (`get`, `list`), while writes are strictly gated by `isModerator()`, `isValidId()`, validation blueprint helpers, parent existence (`exists()`), and server timestamps (`request.time`).
+4. **Non-PII Public Profiles**: `/profiles/{userId}` omits email and strictly enforces owner-only writes, bounded lists (`socialLinks <= 6`, `workHistory <= 25`), bounded base64/URL strings (`<= 200000` chars), and immutable `uid` + `createdAt`. `allow list: if false;` prevents user enumeration.
 

@@ -11,13 +11,16 @@ import {
   type User,
 } from 'firebase/auth';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import type { UserProfileData } from '../types/sports';
 import {
   checkIsModerator,
   ensureUserProfile,
   fetchCloudWorldMeta,
+  fetchPublicProfile,
   fetchPublicWorldMeta,
   fetchUserFollows,
   followTeamInCloud,
+  savePublicProfile,
   unfollowTeamInCloud,
   type CloudWorldMeta,
   type PublicWorldMeta,
@@ -26,6 +29,7 @@ import { auth, googleProvider } from './firebase';
 
 interface AuthContextValue {
   user: User | null;
+  userProfile: UserProfileData | null;
   authReady: boolean;
   isModerator: boolean;
   cloudMeta: CloudWorldMeta | null;
@@ -34,6 +38,10 @@ interface AuthContextValue {
   toggleFollowTeam: (teamId: string) => Promise<boolean>;
   refreshCloudMeta: () => Promise<CloudWorldMeta | null>;
   refreshPublicMeta: () => Promise<PublicWorldMeta | null>;
+  refreshProfile: () => Promise<UserProfileData | null>;
+  saveProfile: (
+    next: Omit<UserProfileData, 'uid' | 'updatedAtIso'>
+  ) => Promise<UserProfileData>;
   refreshUser: () => Promise<User | null>;
   setCloudMeta: (meta: CloudWorldMeta | null) => void;
   setPublicMeta: (meta: PublicWorldMeta | null) => void;
@@ -49,6 +57,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfileData | null>(null);
   const [userRev, setUserRev] = useState(0);
   const [authReady, setAuthReady] = useState(false);
   const [isModerator, setIsModerator] = useState(false);
@@ -61,20 +70,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
-        const [metaResult, followsResult, modResult, pubResult] = await Promise.allSettled([
-          fetchCloudWorldMeta(nextUser.uid),
-          fetchUserFollows(nextUser.uid),
-          checkIsModerator(nextUser),
-          fetchPublicWorldMeta(),
-        ]);
+        const [metaResult, followsResult, modResult, pubResult, profResult] =
+          await Promise.allSettled([
+            fetchCloudWorldMeta(nextUser.uid),
+            fetchUserFollows(nextUser.uid),
+            checkIsModerator(nextUser),
+            fetchPublicWorldMeta(),
+            fetchPublicProfile(nextUser.uid),
+          ]);
         setCloudMeta(metaResult.status === 'fulfilled' ? metaResult.value : null);
         setFollowedTeamIds(followsResult.status === 'fulfilled' ? followsResult.value : []);
         setIsModerator(modResult.status === 'fulfilled' ? modResult.value : false);
         setPublicMeta(pubResult.status === 'fulfilled' ? pubResult.value : null);
+        setUserProfile(profResult.status === 'fulfilled' ? profResult.value : null);
       } else {
         setCloudMeta(null);
         setFollowedTeamIds([]);
         setIsModerator(false);
+        setUserProfile(null);
         fetchPublicWorldMeta()
           .then((meta) => setPublicMeta(meta))
           .catch(() => setPublicMeta(null));
@@ -102,6 +115,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       return null;
     }
+  };
+
+  const refreshProfile = async (): Promise<UserProfileData | null> => {
+    if (!auth.currentUser) return null;
+    const prof = await fetchPublicProfile(auth.currentUser.uid);
+    setUserProfile(prof);
+    return prof;
+  };
+
+  const saveProfile = async (
+    next: Omit<UserProfileData, 'uid' | 'updatedAtIso'>
+  ): Promise<UserProfileData> => {
+    const current = auth.currentUser;
+    if (!current) throw new Error('AUTH_REQUIRED');
+    const saved = await savePublicProfile(current.uid, next);
+    setUserProfile(saved);
+    try {
+      const safePhoto =
+        saved.photoURL && /^https?:\/\//i.test(saved.photoURL) && saved.photoURL.length <= 500
+          ? saved.photoURL
+          : undefined;
+      await updateProfile(current, {
+        displayName: saved.displayName,
+        ...(safePhoto ? { photoURL: safePhoto } : {}),
+      });
+      setUserRev((n) => n + 1);
+    } catch {
+      // Profile is already persisted in Firestore
+    }
+    return saved;
   };
 
   const refreshUser = async (): Promise<User | null> => {
@@ -152,12 +195,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInGoogle = async (): Promise<User> => {
     const cred = await signInWithPopup(auth, googleProvider);
     await safeEnsureProfile(cred.user);
-    const [mod] = await Promise.all([
+    const [mod, , , prof] = await Promise.all([
       checkIsModerator(cred.user),
       refreshCloudMeta(),
       refreshPublicMeta(),
+      fetchPublicProfile(cred.user.uid),
     ]);
     setIsModerator(mod);
+    setUserProfile(prof);
     setUser(cred.user);
     setUserRev((n) => n + 1);
     return cred.user;
@@ -166,12 +211,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInEmail = async (email: string, password: string): Promise<User> => {
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
     await safeEnsureProfile(cred.user);
-    const [mod] = await Promise.all([
+    const [mod, , , prof] = await Promise.all([
       checkIsModerator(cred.user),
       refreshCloudMeta(),
       refreshPublicMeta(),
+      fetchPublicProfile(cred.user.uid),
     ]);
     setIsModerator(mod);
+    setUserProfile(prof);
     setUser(cred.user);
     setUserRev((n) => n + 1);
     return cred.user;
@@ -195,12 +242,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Verification email is optional if provider settings restrict it
     }
-    const [mod] = await Promise.all([
+    const [mod, , , prof] = await Promise.all([
       checkIsModerator(cred.user),
       refreshCloudMeta(),
       refreshPublicMeta(),
+      fetchPublicProfile(cred.user.uid),
     ]);
     setIsModerator(mod);
+    setUserProfile(prof);
     setUser(cred.user);
     setUserRev((n) => n + 1);
     return cred.user;
@@ -220,16 +269,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCloudMeta(null);
     setFollowedTeamIds([]);
     setIsModerator(false);
+    setUserProfile(null);
     setUserRev((n) => n + 1);
   };
 
-  // userRev keeps consumers updated when Firebase mutates the User object in place (displayName / emailVerified)
   void userRev;
 
   return (
     <AuthContext.Provider
       value={{
         user,
+        userProfile,
         authReady,
         isModerator,
         cloudMeta,
@@ -238,6 +288,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         toggleFollowTeam,
         refreshCloudMeta,
         refreshPublicMeta,
+        refreshProfile,
+        saveProfile,
         refreshUser,
         setCloudMeta,
         setPublicMeta,

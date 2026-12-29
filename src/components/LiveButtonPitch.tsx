@@ -6,6 +6,7 @@ import {
   CENTER_CIRCLE_R,
   GOAL_AREA_H,
   GOAL_AREA_W,
+  GOAL_CELEBRATION_SEC,
   GOAL_HALF_W,
   PENALTY_BOX_H,
   PENALTY_BOX_W,
@@ -15,6 +16,7 @@ import {
   type BallPossessionState,
   type ButtonPlayer,
   type MatchSimState,
+  type TurfSurface,
 } from '../simulation/buttonEngine';
 import type { Lang } from '../types/sports';
 
@@ -27,19 +29,103 @@ interface LiveButtonPitchProps {
   dynamicCamera: boolean;
   lang: Lang;
   onStartKickoff?: () => void;
+  onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
 }
 
-const PAD_X = 4.5;
-const PAD_Y = 3.2;
+const PAD_X = 7.4;
+const PAD_Y = 7.0;
 const WORLD_W = PITCH_W + PAD_X * 2;
 const WORLD_H = PITCH_H + PAD_Y * 2;
+
+interface StandSeat {
+  x: number;
+  y: number;
+  isHome: boolean;
+  phase: number;
+  shade: number;
+  size: number;
+}
+
+function buildStadiumSeats(): StandSeat[] {
+  const seats: StandSeat[] = [];
+  let s = 1337;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+  const rows = 3;
+  // Top stand
+  for (let r = 0; r < rows; r++) {
+    const wy = -2.2 - r * 1.45;
+    for (let wx = -2.0; wx <= PITCH_W + 2.0; wx += 1.65) {
+      if (rand() < 0.08) continue;
+      seats.push({
+        x: wx + (rand() - 0.5) * 0.45,
+        y: wy + (rand() - 0.5) * 0.25,
+        isHome: wx < PITCH_W * 0.62 ? rand() < 0.85 : rand() < 0.35,
+        phase: rand() * Math.PI * 2,
+        shade: rand(),
+        size: 0.48 + rand() * 0.12,
+      });
+    }
+  }
+  // Bottom stand
+  for (let r = 0; r < rows; r++) {
+    const wy = PITCH_H + 2.2 + r * 1.45;
+    for (let wx = -2.0; wx <= PITCH_W + 2.0; wx += 1.65) {
+      if (rand() < 0.08) continue;
+      seats.push({
+        x: wx + (rand() - 0.5) * 0.45,
+        y: wy + (rand() - 0.5) * 0.25,
+        isHome: wx < PITCH_W * 0.62 ? rand() < 0.88 : rand() < 0.32,
+        phase: rand() * Math.PI * 2,
+        shade: rand(),
+        size: 0.48 + rand() * 0.12,
+      });
+    }
+  }
+  // Left stand (Home end)
+  for (let r = 0; r < rows; r++) {
+    const wx = -3.3 - r * 1.35;
+    for (let wy = 0.2; wy <= PITCH_H - 0.2; wy += 1.65) {
+      if (rand() < 0.07) continue;
+      seats.push({
+        x: wx + (rand() - 0.5) * 0.25,
+        y: wy + (rand() - 0.5) * 0.4,
+        isHome: rand() < 0.94,
+        phase: rand() * Math.PI * 2,
+        shade: rand(),
+        size: 0.48 + rand() * 0.12,
+      });
+    }
+  }
+  // Right stand (Away end)
+  for (let r = 0; r < rows; r++) {
+    const wx = PITCH_W + 3.3 + r * 1.35;
+    for (let wy = 0.2; wy <= PITCH_H - 0.2; wy += 1.65) {
+      if (rand() < 0.07) continue;
+      seats.push({
+        x: wx + (rand() - 0.5) * 0.25,
+        y: wy + (rand() - 0.5) * 0.4,
+        isHome: rand() < 0.18,
+        phase: rand() * Math.PI * 2,
+        shade: rand(),
+        size: 0.48 + rand() * 0.12,
+      });
+    }
+  }
+  return seats;
+}
+
+const STADIUM_SEATS = buildStadiumSeats();
 
 function renderStaticPitchToCache(
   targetW: number,
   targetH: number,
   scale: number,
   offX: number,
-  offY: number
+  offY: number,
+  turf: TurfSurface
 ): HTMLCanvasElement {
   const off = document.createElement('canvas');
   off.width = targetW;
@@ -51,21 +137,56 @@ function renderStaticPitchToCache(
   const ty = (wy: number) => offY + (wy + PAD_Y) * scale;
   const ts = (len: number) => len * scale;
 
-  ctx.fillStyle = '#0F3F26';
+  const isArtificial = turf === 'artificial';
+  const outerBg = isArtificial ? '#242A14' : '#101F18';
+  const apronBg = isArtificial ? '#364119' : '#0F3F26';
+  const stripeA = isArtificial ? '#84A32C' : '#1F7A4C';
+  const stripeB = isArtificial ? '#769324' : '#1A6C42';
+
+  // Outer stadium bowl concrete
+  ctx.fillStyle = outerBg;
   ctx.fillRect(0, 0, targetW, targetH);
 
+  // Tiered stadium concrete steps around all 4 sides
+  for (let t = 0; t < 3; t++) {
+    const shade = t === 0 ? 'rgba(255,255,255,0.06)' : t === 1 ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.015)';
+    const insetX = 2.6 + t * 1.4;
+    const insetY = 1.6 + t * 1.45;
+    ctx.strokeStyle = shade;
+    ctx.lineWidth = ts(1.3);
+    ctx.strokeRect(
+      tx(-insetX),
+      ty(-insetY),
+      ts(PITCH_W + insetX * 2),
+      ts(PITCH_H + insetY * 2)
+    );
+  }
+
+  // Track / turf apron around the pitch
+  ctx.fillStyle = apronBg;
+  ctx.fillRect(tx(-2.55), ty(-1.55), ts(PITCH_W + 5.1), ts(PITCH_H + 3.1));
+
+  // Subtle perimeter advertising border
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = Math.max(1, ts(0.18));
+  ctx.strokeRect(tx(-2.55), ty(-1.55), ts(PITCH_W + 5.1), ts(PITCH_H + 3.1));
+
   ctx.save();
-  ctx.fillStyle = 'rgba(255,255,255,0.42)';
-  ctx.font = `800 ${Math.max(8, Math.round(ts(1.45)))}px "Inter", system-ui, sans-serif`;
+  ctx.fillStyle = isArtificial ? 'rgba(255,255,230,0.48)' : 'rgba(255,255,255,0.42)';
+  ctx.font = `800 ${Math.max(8, Math.round(ts(1.25)))}px "Inter", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('TENIKA · 7×7', tx(PITCH_W / 2), ty(-1.6));
+  ctx.fillText(
+    isArtificial ? 'TENIKA · 7×7 · SINTÉTICO' : 'TENIKA · 7×7 · NATURAL',
+    tx(PITCH_W / 2),
+    ty(-0.82)
+  );
   ctx.restore();
 
   const stripes = 10;
   const stripeW = PITCH_W / stripes;
   for (let i = 0; i < stripes; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#1F7A4C' : '#1A6C42';
+    ctx.fillStyle = i % 2 === 0 ? stripeA : stripeB;
     ctx.fillRect(tx(i * stripeW), ty(0), ts(stripeW) + 0.8, ts(PITCH_H));
   }
 
@@ -225,12 +346,14 @@ export function LiveButtonPitch({
   dynamicCamera,
   lang,
   onStartKickoff,
+  onCanvasReady,
 }: LiveButtonPitchProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pitchCacheRef = useRef<{
     canvas: HTMLCanvasElement;
     w: number;
     h: number;
+    turf: TurfSurface;
   } | null>(null);
   const camRef = useRef({ zoom: 1, focusX: PITCH_W / 2, focusY: PITCH_H / 2 });
 
@@ -242,13 +365,21 @@ export function LiveButtonPitch({
     teamName: string;
     c1: string;
     stamina: number;
-    yellows: number;
+    fouls: number;
     sentOff: boolean;
   } | null>(null);
   const [ballStateChip, setBallStateChip] = useState<BallPossessionState>('controlled');
+  const [goalTimerLeft, setGoalTimerLeft] = useState<number>(0);
 
   const optsRef = useRef({ showLines, showNames, showVectors, dynamicCamera, selectedId });
   optsRef.current = { showLines, showNames, showVectors, dynamicCamera, selectedId };
+
+  useEffect(() => {
+    onCanvasReady?.(canvasRef.current);
+    return () => {
+      onCanvasReady?.(null);
+    };
+  }, [onCanvasReady]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -279,12 +410,21 @@ export function LiveButtonPitch({
       if (
         !pitchCacheRef.current ||
         pitchCacheRef.current.w !== targetW ||
-        pitchCacheRef.current.h !== targetH
+        pitchCacheRef.current.h !== targetH ||
+        pitchCacheRef.current.turf !== state.turfSurface
       ) {
         pitchCacheRef.current = {
-          canvas: renderStaticPitchToCache(targetW, targetH, scale, offX, offY),
+          canvas: renderStaticPitchToCache(
+            targetW,
+            targetH,
+            scale,
+            offX,
+            offY,
+            state.turfSurface
+          ),
           w: targetW,
           h: targetH,
+          turf: state.turfSurface,
         };
       }
 
@@ -302,6 +442,14 @@ export function LiveButtonPitch({
         cam.zoom += (targetZoom - cam.zoom) * 0.055;
         cam.focusX += (state.ball.x - cam.focusX) * 0.065;
         cam.focusY += (state.ball.y - cam.focusY) * 0.065;
+      } else if (state.phase === 'goal_celebration') {
+        cam.zoom += (1.14 - cam.zoom) * 0.04;
+        cam.focusX += (state.goalSpotX - cam.focusX) * 0.05;
+        cam.focusY += (state.goalSpotY - cam.focusY) * 0.05;
+      } else if (state.phase === 'penalties') {
+        cam.zoom += (1.15 - cam.zoom) * 0.05;
+        cam.focusX += (PITCH_W - 16 - cam.focusX) * 0.06;
+        cam.focusY += (PITCH_H / 2 - cam.focusY) * 0.06;
       } else {
         cam.zoom += (1 - cam.zoom) * 0.08;
         cam.focusX += (PITCH_W / 2 - cam.focusX) * 0.08;
@@ -318,7 +466,7 @@ export function LiveButtonPitch({
       const ts = (len: number) => len * scale;
 
       ctx.save();
-      ctx.fillStyle = '#0F3F26';
+      ctx.fillStyle = state.turfSurface === 'artificial' ? '#242A14' : '#101F18';
       ctx.fillRect(0, 0, targetW, targetH);
 
       // Apply camera transform around viewport center
@@ -328,8 +476,53 @@ export function LiveButtonPitch({
       ctx.scale(cam.zoom, cam.zoom);
       ctx.translate(-focusPxX, -focusPxY);
 
-      // Blit cached static pitch
+      // Blit cached static pitch & stadium bowl
       ctx.drawImage(pitchCacheRef.current.canvas, 0, 0);
+
+      // Draw animated spectators in all 4 stadium stands!
+      const isPenGoal =
+        state.phase === 'penalties' &&
+        state.penaltyShootout?.stage === 'result' &&
+        state.penaltyShootout.lastResult === 'goal';
+      const isGoalJump = state.phase === 'goal_celebration' || isPenGoal;
+      const homeDom = state.homeDominance;
+      const homePrimary = state.homeTeam.c1 || '#FFC72C';
+      const homeSecondary = state.homeTeam.c2 || '#FFFFFF';
+      const awayPrimary = state.awayKitClash
+        ? state.awayTeam.c2 || '#38BDF8'
+        : state.awayTeam.c1 || '#38BDF8';
+      const awaySecondary = state.awayKitClash
+        ? state.awayTeam.c1 || '#FFFFFF'
+        : state.awayTeam.c2 || '#FFFFFF';
+      const nowSec = now * 0.001;
+
+      for (let i = 0; i < STADIUM_SEATS.length; i++) {
+        const seat = STADIUM_SEATS[i];
+        let jumpOffset = 0;
+        if (isGoalJump) {
+          // Enthusiastic stadium jump on goals!
+          const freq = seat.isHome && state.lastGoalSide === 'home' ? 14 : 11.5;
+          jumpOffset = Math.abs(Math.sin(nowSec * freq + seat.phase)) * 0.92;
+        } else if (state.phase === 'playing') {
+          if (seat.isHome && homeDom > 0.56) {
+            const energy = Math.min(1, (homeDom - 0.56) / 0.3);
+            jumpOffset = Math.abs(Math.sin(nowSec * (6 + energy * 4) + seat.phase)) * (0.28 + energy * 0.34);
+          } else {
+            jumpOffset = Math.abs(Math.sin(nowSec * 2.1 + seat.phase)) * 0.1;
+          }
+        }
+        if (seat.isHome) {
+          ctx.fillStyle = seat.shade < 0.55 ? homePrimary : seat.shade < 0.85 ? homeSecondary : '#CBD5E1';
+        } else {
+          ctx.fillStyle = seat.shade < 0.55 ? awayPrimary : seat.shade < 0.85 ? awaySecondary : '#CBD5E1';
+        }
+        const sx = tx(seat.x);
+        const sy = ty(seat.y - jumpOffset);
+        const sr = ts(seat.size);
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       // Optional dashed formation lines
       if (opts.showLines) {
@@ -588,12 +781,24 @@ export function LiveButtonPitch({
         ctx.textBaseline = 'middle';
         ctx.fillText(String(p.number), px, py + ts(0.05));
 
-        if (p.yellows > 0) {
-          ctx.fillStyle = '#FACC15';
-          ctx.strokeStyle = '#1C1917';
-          ctx.lineWidth = Math.max(0.8, ts(0.08));
-          ctx.fillRect(px + r * 0.46, py - r * 0.92, r * 0.46, r * 0.6);
-          ctx.strokeRect(px + r * 0.46, py - r * 0.92, r * 0.46, r * 0.6);
+        // Tenika rule: show accumulated fouls (1..4) instead of yellow cards!
+        if (p.fouls > 0) {
+          const isDanger = p.fouls >= 4;
+          const badgeR = r * 0.34;
+          const bxF = px + r * 0.68;
+          const byF = py - r * 0.68;
+          ctx.fillStyle = isDanger ? '#DC2626' : '#F97316';
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(0.9, ts(0.1));
+          ctx.beginPath();
+          ctx.arc(bxF, byF, badgeR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `900 ${Math.max(6, Math.round(badgeR * 1.25))}px "Inter", system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(p.fouls), bxF, byF + 0.5);
         }
 
         if (opts.showNames) {
@@ -714,9 +919,73 @@ export function LiveButtonPitch({
         ctx.restore();
       }
 
-      // Throttled HUD sync (~4 Hz)
-      if (now - lastHudSync > 240) {
+      // Draw celebratory club pulse on canvas during 10s goal celebration so it is also captured in video recording!
+      if (state.phase === 'goal_celebration') {
+        const gTeam = state.lastGoalSide === 'away' ? state.awayTeam : state.homeTeam;
+        const c1 = gTeam.c1 || '#FFC72C';
+        const c2 = gTeam.c2 || '#0F172A';
+        const onC1 = textOn(c1);
+        const frac = Math.max(0, Math.min(1, state.pauseTimer / GOAL_CELEBRATION_SEC));
+        const cardW = Math.min(targetW * 0.72, ts(44));
+        const cardH = Math.max(64, ts(10.5));
+        const cardX = (targetW - cardW) / 2;
+        const cardY = targetH - cardH - Math.max(14, ts(3.2));
+
+        ctx.save();
+        const grad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
+        grad.addColorStop(0, c1);
+        grad.addColorStop(1, c2);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(cardX, cardY, cardW, cardH, ts(1.8));
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+        ctx.lineWidth = Math.max(2, ts(0.32));
+        ctx.stroke();
+
+        // Dark readability veil for mixed club colors
+        ctx.fillStyle = 'rgba(10,14,22,0.28)';
+        ctx.beginPath();
+        ctx.roundRect(cardX, cardY, cardW, cardH, ts(1.8));
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `900 ${Math.max(18, Math.round(ts(3.3)))}px "Inter", system-ui, sans-serif`;
+        ctx.fillText(
+          lang === 'en' ? 'GOAL!' : lang === 'es' ? '¡GOL!' : 'GOLO!',
+          targetW / 2,
+          cardY + cardH * 0.34
+        );
+
+        ctx.font = `800 ${Math.max(10, Math.round(ts(1.45)))}px "Inter", system-ui, sans-serif`;
+        ctx.fillStyle = onC1 === '#FFFFFF' ? 'rgba(255,255,255,0.96)' : '#FFFFFF';
+        ctx.fillText(
+          `${gTeam.name} · ${state.homeScore}–${state.awayScore}`,
+          targetW / 2,
+          cardY + cardH * 0.67
+        );
+
+        // Countdown bar
+        const pad = ts(1.6);
+        const bw = cardW - pad * 2;
+        const bh = Math.max(3, ts(0.45));
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.fillRect(cardX + pad, cardY + cardH - bh - ts(0.7), bw, bh);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(cardX + pad, cardY + cardH - bh - ts(0.7), bw * frac, bh);
+        ctx.restore();
+      }
+
+      // Throttled HUD sync (~8 Hz during goal celebration for smooth countdown bar)
+      if (now - lastHudSync > (state.phase === 'goal_celebration' ? 120 : 240)) {
         lastHudSync = now;
+        if (state.phase === 'goal_celebration') {
+          setGoalTimerLeft(Math.max(0, state.pauseTimer));
+        } else {
+          setGoalTimerLeft(0);
+        }
         setBallStateChip((prev) =>
           prev === state.ball.possessionState ? prev : state.ball.possessionState
         );
@@ -729,7 +998,7 @@ export function LiveButtonPitch({
                 prev &&
                 prev.name === found.name &&
                 Math.round(prev.stamina * 100) === Math.round(found.stamina * 100) &&
-                prev.yellows === found.yellows &&
+                prev.fouls === found.fouls &&
                 prev.sentOff === found.sentOff
               ) {
                 return prev;
@@ -741,7 +1010,7 @@ export function LiveButtonPitch({
                 teamName: team.name,
                 c1: team.c1,
                 stamina: found.stamina,
-                yellows: found.yellows,
+                fouls: found.fouls,
                 sentOff: found.sentOff,
               };
             });
@@ -788,7 +1057,7 @@ export function LiveButtonPitch({
         teamName: team.name,
         c1: team.c1,
         stamina: hit.stamina,
-        yellows: hit.yellows,
+        fouls: hit.fouls,
         sentOff: hit.sentOff,
       });
     } else {
@@ -801,7 +1070,11 @@ export function LiveButtonPitch({
   const chip = getPossessionChip(ballStateChip, lang);
 
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-[var(--line)] bg-[#0F3F26] shadow-lg">
+    <div
+      className={`relative overflow-hidden rounded-3xl border border-[var(--line)] shadow-lg ${
+        st.turfSurface === 'artificial' ? 'bg-[#242A14]' : 'bg-[#101F18]'
+      }`}
+    >
       <div className="relative w-full" style={{ aspectRatio: `${WORLD_W} / ${WORLD_H}` }}>
         <canvas
           ref={canvasRef}
@@ -833,6 +1106,11 @@ export function LiveButtonPitch({
               <div className="text-[11px] opacity-80">
                 {selectedInfo.posCode} · {selectedInfo.teamName} ·{' '}
                 {Math.round(selectedInfo.stamina * 100)}%
+                {selectedInfo.fouls > 0 && (
+                  <span className="ml-1.5 font-bold text-orange-300">
+                    · {selectedInfo.fouls}/5 {lang === 'en' ? 'fouls' : 'faltas'}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -857,16 +1135,100 @@ export function LiveButtonPitch({
           </div>
         )}
 
-        {st.phase === 'goal_celebration' && (
-          <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 px-4">
-            <div className="mx-auto max-w-md rounded-2xl bg-[var(--yellow)] px-6 py-4 text-center text-[var(--on-accent)] shadow-2xl ring-4 ring-white/70">
-              <div className="font-display text-3xl font-extrabold tracking-tight">
-                {lang === 'en' ? 'GOAL!' : lang === 'es' ? '¡GOL!' : 'GOLO!'}
+        {st.phase === 'goal_celebration' && (() => {
+          const gTeam = st.lastGoalSide === 'away' ? st.awayTeam : st.homeTeam;
+          const pct = Math.max(
+            0,
+            Math.min(100, ((goalTimerLeft || st.pauseTimer) / GOAL_CELEBRATION_SEC) * 100)
+          );
+          const cleanDetail = st.lastGoalText.replace(/^GOLO!\s*/i, '');
+          return (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+              <div
+                className="relative w-full max-w-md overflow-hidden rounded-3xl p-5 text-center shadow-2xl ring-4 ring-white/85 animate-pulse"
+                style={{
+                  background: `linear-gradient(135deg, ${gTeam.c1 || '#FFC72C'}, ${gTeam.c2 || '#0F172A'})`,
+                  animationDuration: '1.8s',
+                }}
+              >
+                <div className="absolute inset-0 bg-black/28" />
+                <div className="relative z-10 flex flex-col items-center gap-2 text-white">
+                  {gTeam.logoUrl ? (
+                    <img
+                      src={gTeam.logoUrl}
+                      alt={gTeam.name}
+                      className="h-16 w-16 rounded-full bg-white/95 object-contain p-1.5 shadow-xl ring-4 ring-white/75"
+                    />
+                  ) : (
+                    <span
+                      className="inline-flex h-16 w-16 items-center justify-center rounded-full font-display text-xl font-black shadow-xl ring-4 ring-white/75"
+                      style={{ backgroundColor: gTeam.c1 || '#FFC72C', color: textOn(gTeam.c1 || '#FFC72C') }}
+                    >
+                      {gTeam.short}
+                    </span>
+                  )}
+                  <div className="font-display text-4xl font-black tracking-tight drop-shadow">
+                    {lang === 'en' ? 'GOAL!' : lang === 'es' ? '¡GOL!' : 'GOLO!'}
+                  </div>
+                  <div className="text-sm font-extrabold drop-shadow-sm">{gTeam.name}</div>
+                  <div className="rounded-full bg-black/45 px-3.5 py-1 text-xs font-bold backdrop-blur-xs">
+                    {cleanDetail}
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/30">
+                    <div
+                      className="h-full bg-white transition-all duration-150"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
               </div>
-              <div className="mt-1 text-sm font-bold">{st.lastGoalText.replace(/^GOLO!\s*/i, '')}</div>
             </div>
-          </div>
-        )}
+          );
+        })()}
+
+        {st.phase === 'penalties' && st.penaltyShootout && (() => {
+          const ps = st.penaltyShootout;
+          const renderDots = (kicks: typeof ps.homeKicks) => {
+            const totalSlots = Math.max(5, kicks.length);
+            return Array.from({ length: totalSlots }).map((_, i) => {
+              const r = kicks[i];
+              const cls =
+                r === 'goal'
+                  ? 'bg-emerald-400 ring-emerald-200'
+                  : r === 'saved' || r === 'miss'
+                    ? 'bg-red-500 ring-red-200'
+                    : 'bg-white/25 ring-white/40';
+              return <span key={i} className={`h-3 w-3 rounded-full ring-1 ${cls}`} />;
+            });
+          };
+          return (
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 px-3">
+              <div className="mx-auto max-w-lg rounded-2xl border border-white/20 bg-slate-950/90 px-4 py-3 text-white shadow-2xl backdrop-blur-xs">
+                <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-[var(--yellow)]">
+                  <span>{ps.suddenDeath ? 'Morte súbita' : 'Grandes penalidades'}</span>
+                  <span className="text-white/85">{ps.lastBanner}</span>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-num text-xs font-extrabold">{st.homeTeam.short}</span>
+                    <div className="flex items-center gap-1">{renderDots(ps.homeKicks)}</div>
+                    <span className="font-mono-num text-lg font-black text-[var(--yellow)]">
+                      {ps.homeScore}
+                    </span>
+                  </div>
+                  <span className="text-xs font-bold text-white/40">×</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-num text-lg font-black text-[var(--yellow)]">
+                      {ps.awayScore}
+                    </span>
+                    <div className="flex items-center gap-1">{renderDots(ps.awayKicks)}</div>
+                    <span className="font-mono-num text-xs font-extrabold">{st.awayTeam.short}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {st.phase === 'halftime' && onStartKickoff && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/45 p-4 text-center backdrop-blur-[1px]">

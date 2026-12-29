@@ -10,7 +10,7 @@ interface CompetitionsViewProps {
   universe: UniverseData;
   lang: Lang;
   onSelectComp: (compId: string) => void;
-  onOpenTeamManager: () => void;
+  onOpenTeamManager?: () => void;
 }
 
 export function CompetitionsView({
@@ -30,14 +30,16 @@ export function CompetitionsView({
         <h1 className="font-display text-3xl font-extrabold tracking-tight text-[var(--ink)]">
           {L.competitions}
         </h1>
-        <button
-          type="button"
-          onClick={onOpenTeamManager}
-          className="inline-flex items-center gap-2 rounded-xl bg-[var(--yellow)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] transition-colors hover:brightness-95 cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="h-4 w-4" />
-          <span>{L.manager.newComp}</span>
-        </button>
+        {onOpenTeamManager && (
+          <button
+            type="button"
+            onClick={onOpenTeamManager}
+            className="inline-flex items-center gap-2 rounded-xl bg-[var(--yellow)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] transition-colors hover:brightness-95 cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{L.manager.newComp}</span>
+          </button>
+        )}
       </div>
 
       <div className="space-y-8">

@@ -4,6 +4,7 @@ import {
   BarChart3,
   Camera,
   Check,
+  Download,
   FastForward,
   Flag,
   MapPin,
@@ -18,6 +19,9 @@ import {
   Swords,
   Trophy,
   Users,
+  Video,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { TeamBadge } from '../components/Badges';
 import { LiveButtonPitch } from '../components/LiveButtonPitch';
@@ -28,6 +32,9 @@ import {
   clearDecisionDiagnostics,
   createMatchSim,
   DEFAULT_SIM_TUNING,
+  HALF_DURATION_SEC,
+  resolveTurfSurface,
+  SIM_DURATION_SEC,
   skipToNextMoment,
   skipToSecondHalf,
   startKickoff,
@@ -41,7 +48,9 @@ import {
   type SimPhase,
   type SimTuning,
   type TeamMatchStats,
+  type TurfSurface,
 } from '../simulation/buttonEngine';
+import { matchAudio } from '../simulation/matchAudio';
 import {
   defaultTacticsForTeam,
   PLAY_STYLE_LABELS,
@@ -60,6 +69,7 @@ import type {
 interface LiveMatchesViewProps {
   universe: UniverseData;
   lang: Lang;
+  isModerator?: boolean;
   onUpdateUniverse: (next: UniverseData) => void;
   onSelectTeam?: (teamId: string) => void;
 }
@@ -95,6 +105,9 @@ interface SimSnapshot {
   stoppage2: number;
   homeScore: number;
   awayScore: number;
+  penalties: [number, number] | null;
+  turfSurface: TurfSurface;
+  noDrawAllowed: boolean;
   events: SimEvent[];
   stats: { home: TeamMatchStats; away: TeamMatchStats };
   lastGoalText: string;
@@ -112,6 +125,11 @@ function takeSnapshot(state: MatchSimState): SimSnapshot {
     stoppage2: state.stoppage2,
     homeScore: state.homeScore,
     awayScore: state.awayScore,
+    penalties: state.penaltyShootout
+      ? [state.penaltyShootout.homeScore, state.penaltyShootout.awayScore]
+      : null,
+    turfSurface: state.turfSurface,
+    noDrawAllowed: state.noDrawAllowed,
     events: state.events.slice(0, 60),
     stats: {
       home: { ...state.stats.home },
@@ -125,10 +143,10 @@ function takeSnapshot(state: MatchSimState): SimSnapshot {
 }
 
 function formatClock(sec: number, half: 1 | 2): { main: string; added: string | null } {
-  const cap = half === 1 ? 45 * 60 : 90 * 60;
+  const cap = half === 1 ? HALF_DURATION_SEC : SIM_DURATION_SEC;
   if (sec > cap) {
     const extraMin = Math.max(1, Math.ceil((sec - cap) / 60));
-    return { main: half === 1 ? '45:00' : '90:00', added: `+${extraMin}'` };
+    return { main: half === 1 ? '30:00' : '60:00', added: `+${extraMin}'` };
   }
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
@@ -170,6 +188,7 @@ function eventIcon(kind: SimEventKind) {
 export function LiveMatchesView({
   universe,
   lang,
+  isModerator = false,
   onUpdateUniverse,
   onSelectTeam,
 }: LiveMatchesViewProps) {
@@ -262,6 +281,22 @@ export function LiveMatchesView({
     };
   }, [source, upcomingFixtures, universe.teams, customHomeId, customAwayId, testPair, lang]);
 
+  const isFixtureNoDraw = useMemo(() => {
+    const fx = matchTeams.fixture;
+    if (!fx) return false;
+    if (fx.comp.formatConfig?.preset === 'knockout_only') return true;
+    const ed = resolveEdition(universe, fx.comp, fx.year);
+    const stg = ed.stages.find((s) => s.key === fx.match.stage);
+    return stg?.kind === 'ko';
+  }, [matchTeams.fixture, universe]);
+
+  const [manualNoDraw, setManualNoDraw] = useState(false);
+  const effectiveNoDraw = matchTeams.fixture ? isFixtureNoDraw : manualNoDraw;
+  const resolvedTurf = useMemo(
+    () => resolveTurfSurface(matchTeams.home.stadiumSurface),
+    [matchTeams.home.stadiumSurface]
+  );
+
   // Editable tactics for the two sides currently loaded
   const [homeTactics, setHomeTactics] = useState<TeamTactics>(() =>
     defaultTacticsForTeam(matchTeams.home)
@@ -272,7 +307,10 @@ export function LiveMatchesView({
 
   // Core mutable simulation ref so 60 FPS canvas loop stays silky smooth
   const simRef = useRef<MatchSimState>(
-    createMatchSim(matchTeams.home, matchTeams.away, homeTactics, awayTactics)
+    createMatchSim(matchTeams.home, matchTeams.away, homeTactics, awayTactics, {
+      noDrawAllowed: effectiveNoDraw,
+      turfSurface: resolvedTurf,
+    })
   );
 
   const [snapshot, setSnapshot] = useState<SimSnapshot>(() =>
@@ -285,20 +323,150 @@ export function LiveMatchesView({
   const [showNames, setShowNames] = useState(false);
   const [showVectors, setShowVectors] = useState(true);
   const [dynamicCamera, setDynamicCamera] = useState(true);
+  const [soundOn, setSoundOn] = useState(true);
   const [lowerTab, setLowerTab] = useState<LowerTab>('tactics');
   const [savedFixtureKey, setSavedFixtureKey] = useState<string | null>(null);
   const [tuning, setTuning] = useState<SimTuning>(() => ({ ...DEFAULT_SIM_TUNING }));
 
+  // Moderator-only automatic video recording state
+  const pitchCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingUrl, setRecordingUrl] = useState<string | null>(null);
+  const [recordingFilename, setRecordingFilename] = useState<string>('tenika-jogo.webm');
+
+  const handleCanvasReady = useCallback((canvas: HTMLCanvasElement | null) => {
+    pitchCanvasRef.current = canvas;
+  }, []);
+
+  const cleanupRecordingUrl = useCallback((url: string | null) => {
+    if (url) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const stopRecording = useCallback(() => {
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+    }
+    recorderRef.current = null;
+    setIsRecording(false);
+  }, []);
+
+  const startRecording = useCallback(() => {
+    if (!isModerator) return;
+    const canvas = pitchCanvasRef.current;
+    if (!canvas || typeof MediaRecorder === 'undefined' || !('captureStream' in canvas)) {
+      return;
+    }
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      return;
+    }
+    // Clear previous download URL when starting a fresh match recording
+    setRecordingUrl((prev) => {
+      cleanupRecordingUrl(prev);
+      return null;
+    });
+    recordedChunksRef.current = [];
+    try {
+      const videoStream = canvas.captureStream(30);
+      const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+      const audioTrack = matchAudio.getRecordingAudioTrack();
+      if (audioTrack) tracks.push(audioTrack);
+      const combined = new MediaStream(tracks);
+
+      const candidates = [
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+      ];
+      const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recorder = mimeType
+        ? new MediaRecorder(combined, { mimeType })
+        : new MediaRecorder(combined);
+
+      const safeHome = matchTeams.home.short.replace(/[^a-zA-Z0-9_-]/g, '');
+      const safeAway = matchTeams.away.short.replace(/[^a-zA-Z0-9_-]/g, '');
+      setRecordingFilename(`${safeHome}-vs-${safeAway}-tenika.webm`);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+      recorder.onstop = () => {
+        if (recordedChunksRef.current.length > 0) {
+          const blob = new Blob(recordedChunksRef.current, {
+            type: mimeType || 'video/webm',
+          });
+          const url = URL.createObjectURL(blob);
+          setRecordingUrl(url);
+        }
+        setIsRecording(false);
+      };
+      recorder.start(500);
+      recorderRef.current = recorder;
+      setIsRecording(true);
+    } catch {
+      setIsRecording(false);
+    }
+  }, [isModerator, cleanupRecordingUrl, matchTeams.home.short, matchTeams.away.short]);
+
+  useEffect(() => {
+    return () => {
+      matchAudio.updateCrowdAmbience(false, 0.5, false);
+      stopRecording();
+      setRecordingUrl((prev) => {
+        cleanupRecordingUrl(prev);
+        return null;
+      });
+    };
+  }, [stopRecording, cleanupRecordingUrl]);
+
+  // Keep live match no-draw flag synced when user toggles it before kickoff
+  useEffect(() => {
+    simRef.current.noDrawAllowed = effectiveNoDraw;
+    setSnapshot(takeSnapshot(simRef.current));
+  }, [effectiveNoDraw]);
+
+  const handleToggleSound = () => {
+    matchAudio.unlock();
+    setSoundOn((prev) => {
+      const next = !prev;
+      matchAudio.setEnabled(next);
+      return next;
+    });
+  };
+
   const resetMatch = useCallback(
     (home: Team, away: Team, hTac: TeamTactics, aTac: TeamTactics) => {
-      simRef.current = createMatchSim(home, away, hTac, aTac);
+      matchAudio.updateCrowdAmbience(false, 0.5, false);
+      stopRecording();
+      setRecordingUrl((prev) => {
+        cleanupRecordingUrl(prev);
+        return null;
+      });
+      simRef.current = createMatchSim(home, away, hTac, aTac, {
+        noDrawAllowed: effectiveNoDraw,
+        turfSurface: resolveTurfSurface(home.stadiumSurface),
+      });
       updateSimTuning(simRef.current, tuning);
       setIsRunning(false);
       setSavedFixtureKey(null);
       setSnapshot(takeSnapshot(simRef.current));
       setRenderNonce((n) => n + 1);
     },
-    [tuning]
+    [tuning, effectiveNoDraw, stopRecording, cleanupRecordingUrl]
   );
 
   const handleTuningChange = (patch: Partial<SimTuning>) => {
@@ -335,7 +503,10 @@ export function LiveMatchesView({
 
   // Fixed-rate simulation loop (throttled React UI snapshots ~7 Hz)
   useEffect(() => {
-    if (!isRunning) return;
+    if (!isRunning) {
+      matchAudio.updateCrowdAmbience(false, 0.5, false);
+      return;
+    }
     let rafId = 0;
     let lastTs = performance.now();
     let lastUiTs = lastTs;
@@ -348,6 +519,17 @@ export function LiveMatchesView({
       stepMatchSim(simRef.current, dt, speed);
 
       const st = simRef.current;
+      const isCrowdActive =
+        st.phase === 'playing' ||
+        st.phase === 'set_piece' ||
+        st.phase === 'goal_celebration' ||
+        st.phase === 'penalties';
+      matchAudio.updateCrowdAmbience(
+        isCrowdActive,
+        st.homeDominance,
+        st.phase === 'goal_celebration'
+      );
+
       const urgent = st.phase !== lastPhase || st.eventSeq !== lastEvCount;
       if (urgent || now - lastUiTs >= 200) {
         lastUiTs = now;
@@ -356,6 +538,10 @@ export function LiveMatchesView({
         setSnapshot(takeSnapshot(st));
         if (st.phase === 'halftime' || st.phase === 'fulltime') {
           setIsRunning(false);
+          matchAudio.updateCrowdAmbience(false, 0.5, false);
+          if (st.phase === 'fulltime') {
+            stopRecording();
+          }
           setRenderNonce((n) => n + 1);
           return;
         }
@@ -365,7 +551,7 @@ export function LiveMatchesView({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isRunning, speed]);
+  }, [isRunning, speed, stopRecording]);
 
   const handleHomeTacticsChange = (next: TeamTactics) => {
     setHomeTactics(next);
@@ -391,8 +577,17 @@ export function LiveMatchesView({
   };
 
   const handleStartOrToggle = () => {
+    matchAudio.unlock();
     const st = simRef.current;
-    if (st.phase === 'prematch' || st.phase === 'halftime') {
+    if (st.phase === 'prematch') {
+      startKickoff(st);
+      if (isModerator) startRecording();
+      setSnapshot(takeSnapshot(st));
+      setRenderNonce((n) => n + 1);
+      setIsRunning(true);
+      return;
+    }
+    if (st.phase === 'halftime') {
       startKickoff(st);
       setSnapshot(takeSnapshot(st));
       setRenderNonce((n) => n + 1);
@@ -402,6 +597,10 @@ export function LiveMatchesView({
     if (st.phase === 'fulltime') {
       resetMatch(matchTeams.home, matchTeams.away, homeTactics, awayTactics);
       startKickoff(simRef.current);
+      if (isModerator) {
+        // Defer one frame so resetMatch cleanup completes cleanly before new recording starts
+        requestAnimationFrame(() => startRecording());
+      }
       setSnapshot(takeSnapshot(simRef.current));
       setRenderNonce((n) => n + 1);
       setIsRunning(true);
@@ -411,6 +610,7 @@ export function LiveMatchesView({
   };
 
   const handleSkipHalf = () => {
+    matchAudio.unlock();
     skipToSecondHalf(simRef.current);
     setSnapshot(takeSnapshot(simRef.current));
     setRenderNonce((n) => n + 1);
@@ -423,6 +623,7 @@ export function LiveMatchesView({
     setRenderNonce((n) => n + 1);
     if (simRef.current.phase === 'halftime' || simRef.current.phase === 'fulltime') {
       setIsRunning(false);
+      if (simRef.current.phase === 'fulltime') stopRecording();
     }
   };
 
@@ -471,6 +672,9 @@ export function LiveMatchesView({
       played: true,
       hg: st.homeScore,
       ag: st.awayScore,
+      pens: st.penaltyShootout
+        ? [st.penaltyShootout.homeScore, st.penaltyShootout.awayScore]
+        : null,
       goals: st.goalEvents.map((g) => ({ ...g })),
       redCards: st.redCardEvents.map((r) => ({ ...r })),
     };
@@ -515,6 +719,12 @@ export function LiveMatchesView({
         return {
           text: lang === 'en' ? 'GOAL!' : lang === 'es' ? '¡GOL!' : 'GOLO!',
           cls: 'bg-[var(--yellow)] text-[var(--on-accent)]',
+          dot: true,
+        };
+      case 'penalties':
+        return {
+          text: lang === 'en' ? 'PENALTIES' : lang === 'es' ? 'PENALTIS' : 'PENÁLTIS',
+          cls: 'bg-purple-500/20 text-purple-700 dark:text-purple-300',
           dot: true,
         };
       case 'set_piece':
@@ -620,18 +830,11 @@ export function LiveMatchesView({
       awayDisplay: String(snapshot.stats.away.corners),
     },
     {
-      label: lang === 'en' ? 'Fouls' : lang === 'es' ? 'Faltas' : 'Faltas',
+      label: lang === 'en' ? 'Fouls (5 = red)' : lang === 'es' ? 'Faltas (5 = roja)' : 'Faltas (5 = vermelho)',
       home: snapshot.stats.home.fouls,
       away: snapshot.stats.away.fouls,
       homeDisplay: String(snapshot.stats.home.fouls),
       awayDisplay: String(snapshot.stats.away.fouls),
-    },
-    {
-      label: lang === 'en' ? 'Yellow cards' : lang === 'es' ? 'Amarillas' : 'Cartões amarelos',
-      home: snapshot.stats.home.yellows,
-      away: snapshot.stats.away.yellows,
-      homeDisplay: String(snapshot.stats.home.yellows),
-      awayDisplay: String(snapshot.stats.away.yellows),
     },
     {
       label: lang === 'en' ? 'Red cards' : lang === 'es' ? 'Rojas' : 'Cartões vermelhos',
@@ -784,15 +987,37 @@ export function LiveMatchesView({
                 {matchTeams.stadium}
               </span>
             )}
-          </div>
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tracking-wide ${phaseBadge.cls}`}
-          >
-            {phaseBadge.dot && (
-              <span className="h-1.5 w-1.5 rounded-full bg-current animate-pulse" />
+            <span
+              className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                resolvedTurf === 'artificial'
+                  ? 'bg-lime-500/20 text-lime-800 dark:text-lime-300'
+                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {resolvedTurf === 'artificial' ? 'Relvado artificial' : 'Relva natural'}
+            </span>
+            {effectiveNoDraw && (
+              <span className="rounded-md bg-purple-500/15 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-purple-700 dark:text-purple-300">
+                Empate → Penáltis
+              </span>
             )}
-            {phaseBadge.text}
-          </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {isModerator && isRecording && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide text-white">
+                <Video className="h-3 w-3 animate-pulse" />
+                REC
+              </span>
+            )}
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tracking-wide ${phaseBadge.cls}`}
+            >
+              {phaseBadge.dot && (
+                <span className="h-1.5 w-1.5 rounded-full bg-current animate-pulse" />
+              )}
+              {phaseBadge.text}
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
@@ -810,10 +1035,10 @@ export function LiveMatchesView({
                 <span className="font-mono-num">{homeTactics.formation}</span>
                 <span>·</span>
                 <span>{PLAY_STYLE_LABELS[lang][homeTactics.style].label}</span>
-                {snapshot.stats.home.yellows > 0 && (
+                {snapshot.stats.home.fouls > 0 && (
                   <span className="inline-flex items-center gap-1 font-mono-num text-[var(--ink)]">
-                    <span className="inline-block h-2.5 w-2 rounded-[1px] bg-amber-400" />
-                    {snapshot.stats.home.yellows}
+                    <span className="text-[10px] text-[var(--muted)]">F</span>
+                    {snapshot.stats.home.fouls}
                   </span>
                 )}
                 {snapshot.stats.home.reds > 0 && (
@@ -834,13 +1059,18 @@ export function LiveMatchesView({
               <span className="mx-1.5 text-[var(--muted)]">–</span>
               {snapshot.awayScore}
             </div>
+            {snapshot.penalties && (
+              <div className="mt-0.5 rounded-md bg-purple-500/15 px-2 py-0.5 font-mono-num text-[11px] font-extrabold text-purple-700 dark:text-purple-300">
+                Penáltis: {snapshot.penalties[0]}–{snapshot.penalties[1]}
+              </div>
+            )}
             <div className="mt-1 inline-flex items-center gap-1 rounded-lg bg-[var(--tint)] px-2.5 py-0.5 font-mono-num text-xs font-extrabold text-[var(--ink)]">
               <span>{clock.main}</span>
               {clock.added && (
                 <span className="text-[var(--orange-ink)]">{clock.added}</span>
               )}
               <span className="ml-1 text-[10px] font-bold text-[var(--muted)]">
-                {snapshot.half === 1 ? '1P' : '2P'}
+                {snapshot.phase === 'penalties' ? 'GP' : snapshot.half === 1 ? '1P' : '2P'}
               </span>
             </div>
           </div>
@@ -860,10 +1090,10 @@ export function LiveMatchesView({
                 <span className="font-mono-num">{awayTactics.formation}</span>
                 <span>·</span>
                 <span>{PLAY_STYLE_LABELS[lang][awayTactics.style].label}</span>
-                {snapshot.stats.away.yellows > 0 && (
+                {snapshot.stats.away.fouls > 0 && (
                   <span className="inline-flex items-center gap-1 font-mono-num text-[var(--ink)]">
-                    <span className="inline-block h-2.5 w-2 rounded-[1px] bg-amber-400" />
-                    {snapshot.stats.away.yellows}
+                    <span className="text-[10px] text-[var(--muted)]">F</span>
+                    {snapshot.stats.away.fouls}
                   </span>
                 )}
                 {snapshot.stats.away.reds > 0 && (
@@ -877,9 +1107,29 @@ export function LiveMatchesView({
           </div>
         </div>
 
-        {/* Save simulated fixture result banner */}
-        {matchTeams.fixture && snapshot.phase === 'fulltime' && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--yellow)] bg-[var(--tint)] px-4 py-3">
+        {/* Moderator-only recording download banner on fulltime */}
+        {isModerator && snapshot.phase === 'fulltime' && recordingUrl && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+              <Video className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>
+                Gravação do jogo concluída (visível apenas para o moderador principal).
+              </span>
+            </div>
+            <a
+              href={recordingUrl}
+              download={recordingFilename}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Descarregar gravação (.webm)</span>
+            </a>
+          </div>
+        )}
+
+        {/* Save simulated fixture result banner (Moderator only) */}
+        {isModerator && matchTeams.fixture && snapshot.phase === 'fulltime' && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--yellow)] bg-[var(--tint)] px-4 py-3">
             <div className="text-xs font-semibold text-[var(--ink)]">
               {lang === 'en'
                 ? 'Simulation finished! Save this score, goals, and red cards to the competition calendar?'
@@ -927,6 +1177,7 @@ export function LiveMatchesView({
         dynamicCamera={dynamicCamera}
         lang={lang}
         onStartKickoff={handleStartOrToggle}
+        onCanvasReady={handleCanvasReady}
       />
 
       {/* Playback Controls & Visual Overlay Toggles */}
@@ -1039,8 +1290,34 @@ export function LiveMatchesView({
             {speed * 4}s / 1s
           </span>
 
-          {/* Pitch visual toggles */}
+          {/* Pitch visual & audio toggles */}
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              title={soundOn ? 'Desligar som' : 'Ligar som'}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                soundOn
+                  ? 'border-[var(--orange)] bg-[var(--tint2)] text-[var(--orange-ink)]'
+                  : 'border-[var(--line)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {soundOn ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+              <span>{soundOn ? 'Som' : 'Sem som'}</span>
+            </button>
+            {!matchTeams.fixture && (
+              <button
+                type="button"
+                onClick={() => setManualNoDraw((v) => !v)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                  manualNoDraw
+                    ? 'border-purple-500 bg-purple-500/15 text-purple-700 dark:text-purple-300'
+                    : 'border-[var(--line)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                Penáltis no empate
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setDynamicCamera((v) => !v)}

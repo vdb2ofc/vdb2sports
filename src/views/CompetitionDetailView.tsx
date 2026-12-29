@@ -36,7 +36,7 @@ interface CompetitionDetailViewProps {
   lang: Lang;
   onBack: () => void;
   onSelectTeam?: (teamId: string) => void;
-  onEditEdition: (compId: string, year: number, matchId?: string) => void;
+  onEditEdition?: (compId: string, year: number, matchId?: string) => void;
   onUpdateUniverse?: (next: UniverseData) => void;
 }
 
@@ -249,14 +249,16 @@ export function CompetitionDetailView({
               </button>
             </>
           )}
-          <button
-            type="button"
-            onClick={() => onEditEdition(comp.id, safeYear)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            <span>{L.editInManager}</span>
-          </button>
+          {onEditEdition && (
+            <button
+              type="button"
+              onClick={() => onEditEdition(comp.id, safeYear)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              <span>{L.editInManager}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -499,7 +501,7 @@ export function CompetitionDetailView({
                       match={m}
                       ed={ed}
                       lang={lang}
-                      onEdit={(mt) => onEditEdition(comp.id, safeYear, mt.id)}
+                      onEdit={onEditEdition ? (mt) => onEditEdition(comp.id, safeYear, mt.id) : undefined}
                       onSelectTeam={onSelectTeam}
                     />
                   ))}
@@ -568,7 +570,7 @@ export function CompetitionDetailView({
                   match={m}
                   ed={ed}
                   lang={lang}
-                  onEdit={(mt) => onEditEdition(comp.id, safeYear, mt.id)}
+                  onEdit={onEditEdition ? (mt) => onEditEdition(comp.id, safeYear, mt.id) : undefined}
                   onSelectTeam={onSelectTeam}
                 />
               ))}

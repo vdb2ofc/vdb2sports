@@ -13,13 +13,24 @@ import {
   writeBatch,
   type DocumentData,
 } from 'firebase/firestore';
-import type { Competition, CustomNewsItem, StoredEdition, Team, UniverseData } from '../types/sports';
+import type {
+  Competition,
+  CustomNewsItem,
+  ProfileSocialLink,
+  StoredEdition,
+  Team,
+  UniverseData,
+  UserProfileData,
+  WorkHistoryItem,
+} from '../types/sports';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 const DEFAULT_WORLD_ID = 'default';
 const PUBLIC_WORLD_ID = 'main';
 const MAX_LOGO_BYTES = 240_000;
-export const MODERATOR_EMAILS = ['martimf179@gmail.com'] as const;
+const MAX_PROFILE_IMAGE_BYTES = 195_000;
+export const PRINCIPAL_MODERATOR_EMAIL = 'vdb2sports1@gmail.com';
+export const MODERATOR_EMAILS = [PRINCIPAL_MODERATOR_EMAIL] as const;
 
 export interface CloudWorldMeta {
   worldId: string;
@@ -420,13 +431,147 @@ export async function unfollowTeamInCloud(uid: string, teamId: string): Promise<
 
 export async function checkIsModerator(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
-  if (isEmailModerator(user)) return true;
+  return isEmailModerator(user);
+}
+
+function clampProfileImage(url?: string): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length <= MAX_PROFILE_IMAGE_BYTES ? trimmed : undefined;
+}
+
+export async function fetchPublicProfile(uid: string): Promise<UserProfileData | null> {
+  const safeUid = toSafeDocId(uid);
   try {
-    const snap = await getDoc(doc(db, 'admins', user.uid));
-    return snap.exists();
+    const snap = await getDoc(doc(db, 'profiles', safeUid));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const updatedRaw = data.updatedAt;
+    const updatedAtIso =
+      updatedRaw && typeof updatedRaw.toDate === 'function'
+        ? updatedRaw.toDate().toISOString()
+        : null;
+    return {
+      uid: String(data.uid ?? safeUid),
+      displayName: String(data.displayName ?? 'Utilizador'),
+      handle: typeof data.handle === 'string' ? data.handle : undefined,
+      photoURL: typeof data.photoURL === 'string' ? data.photoURL : undefined,
+      bannerURL: typeof data.bannerURL === 'string' ? data.bannerURL : undefined,
+      specialty: typeof data.specialty === 'string' ? data.specialty : undefined,
+      location: typeof data.location === 'string' ? data.location : undefined,
+      bio: typeof data.bio === 'string' ? data.bio : undefined,
+      socialLinks: Array.isArray(data.socialLinks)
+        ? (data.socialLinks as ProfileSocialLink[])
+        : [],
+      workHistory: Array.isArray(data.workHistory)
+        ? (data.workHistory as WorkHistoryItem[])
+        : [],
+      updatedAtIso,
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function savePublicProfile(
+  uid: string,
+  profile: Omit<UserProfileData, 'uid' | 'updatedAtIso'>
+): Promise<UserProfileData> {
+  const safeUid = toSafeDocId(uid);
+  const path = `profiles/${safeUid}`;
+  const ref = doc(db, 'profiles', safeUid);
+
+  const displayName = (profile.displayName || 'Utilizador').trim().slice(0, 100) || 'Utilizador';
+  const handle = profile.handle?.trim().slice(0, 40) || undefined;
+  const specialty = profile.specialty?.trim().slice(0, 80) || undefined;
+  const location = profile.location?.trim().slice(0, 80) || undefined;
+  const bio = profile.bio?.trim().slice(0, 800) || undefined;
+  const photoURL = clampProfileImage(profile.photoURL);
+  const bannerURL = clampProfileImage(profile.bannerURL);
+
+  const socialLinks: ProfileSocialLink[] = (profile.socialLinks ?? [])
+    .filter((l) => l && l.label.trim() && l.url.trim())
+    .slice(0, 6)
+    .map((l) => ({
+      id: toSafeDocId(l.id || l.label),
+      label: l.label.trim().slice(0, 40),
+      url: l.url.trim().slice(0, 300),
+    }));
+
+  const workHistory: WorkHistoryItem[] = (profile.workHistory ?? [])
+    .filter((w) => w && w.role.trim())
+    .slice(0, 25)
+    .map((w) => ({
+      id: toSafeDocId(w.id || w.role),
+      role: w.role.trim().slice(0, 100),
+      organization: (w.organization || '').trim().slice(0, 100),
+      period: (w.period || '').trim().slice(0, 60),
+      ...(w.description?.trim() ? { description: w.description.trim().slice(0, 400) } : {}),
+    }));
+
+  const payload: DocumentData = {
+    uid: safeUid,
+    displayName,
+    socialLinks,
+    workHistory,
+    updatedAt: serverTimestamp(),
+  };
+  if (handle !== undefined) payload.handle = handle;
+  else payload.handle = '';
+  if (specialty !== undefined) payload.specialty = specialty;
+  else payload.specialty = '';
+  if (location !== undefined) payload.location = location;
+  else payload.location = '';
+  if (bio !== undefined) payload.bio = bio;
+  else payload.bio = '';
+  if (photoURL !== undefined) payload.photoURL = photoURL;
+  else payload.photoURL = '';
+  if (bannerURL !== undefined) payload.bannerURL = bannerURL;
+  else payload.bannerURL = '';
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(
+        ref,
+        {
+          displayName: payload.displayName,
+          handle: payload.handle,
+          photoURL: payload.photoURL,
+          bannerURL: payload.bannerURL,
+          specialty: payload.specialty,
+          location: payload.location,
+          bio: payload.bio,
+          socialLinks: payload.socialLinks,
+          workHistory: payload.workHistory,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  return {
+    uid: safeUid,
+    displayName,
+    handle: handle || undefined,
+    photoURL: photoURL || undefined,
+    bannerURL: bannerURL || undefined,
+    specialty: specialty || undefined,
+    location: location || undefined,
+    bio: bio || undefined,
+    socialLinks,
+    workHistory,
+    updatedAtIso: new Date().toISOString(),
+  };
 }
 
 export async function fetchPublicWorldMeta(): Promise<PublicWorldMeta | null> {

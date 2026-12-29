@@ -207,7 +207,7 @@ export interface RedCardEvent {
   team: string;
   player: string;
   min: number;
-  reason?: 'second_yellow' | 'direct';
+  reason?: 'second_yellow' | 'direct' | 'five_fouls';
 }
 
 export interface Match {
@@ -354,4 +354,33 @@ export interface UniverseData {
   disableAutoNews?: boolean;
   /** Optional custom portal name and logo */
   branding?: SiteBranding;
+}
+
+export interface ProfileSocialLink {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface WorkHistoryItem {
+  id: string;
+  role: string;
+  organization: string;
+  period: string;
+  description?: string;
+}
+
+/** Non-PII customizable public profile stored under /profiles/{uid} */
+export interface UserProfileData {
+  uid: string;
+  displayName: string;
+  handle?: string;
+  photoURL?: string;
+  bannerURL?: string;
+  specialty?: string;
+  location?: string;
+  bio?: string;
+  socialLinks?: ProfileSocialLink[];
+  workHistory?: WorkHistoryItem[];
+  updatedAtIso?: string | null;
 }
