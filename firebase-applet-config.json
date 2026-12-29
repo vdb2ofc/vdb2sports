@@ -3,10 +3,10 @@
   "appId": "1:832254022111:web:3e74d76ec2c13bbd7b346a",
   "apiKey": "AIzaSyChhTRtgyMvPmOYFVHp4K4RjlS0pAstKJk",
   "authDomain": "inductive-strategy-7skhn.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-mundodesportivo-f4503834-5da1-411f-af92-9feced68d908",
   "storageBucket": "inductive-strategy-7skhn.firebasestorage.app",
   "messagingSenderId": "832254022111",
   "measurementId": "",
   "oAuthClientId": "832254022111-u569cqsedon9d4rr5hk5bm0v8vq6hucs.apps.googleusercontent.com",
+  "firestoreDatabaseId": "ai-studio-mundodesportivo-f4503834-5da1-411f-af92-9feced68d908",
   "recaptchaSiteKey": ""
 }

@@ -8,11 +8,13 @@ import {
   GOAL_AREA_W,
   GOAL_CELEBRATION_SEC,
   GOAL_HALF_W,
+  HALF_DURATION_SEC,
   PENALTY_BOX_H,
   PENALTY_BOX_W,
   PENALTY_SPOT_X,
   PITCH_H,
   PITCH_W,
+  SIM_DURATION_SEC,
   type BallPossessionState,
   type ButtonPlayer,
   type MatchSimState,
@@ -356,6 +358,7 @@ export function LiveButtonPitch({
     turf: TurfSurface;
   } | null>(null);
   const camRef = useRef({ zoom: 1, focusX: PITCH_W / 2, focusY: PITCH_H / 2 });
+  const logoCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedInfo, setSelectedInfo] = useState<{
@@ -881,6 +884,262 @@ export function LiveButtonPitch({
 
       ctx.restore(); // End dynamic camera transform (HUD stays crisp & pinned!)
 
+      // Pinned WHITE BROADCAST SCOREBOARD BUG (visible in BOTH live stream & recorded video!)
+      {
+        const getSafeLogo = (url?: string): HTMLImageElement | null => {
+          if (!url) return null;
+          const cache = logoCacheRef.current;
+          let img = cache.get(url);
+          if (!img) {
+            img = new Image();
+            if (/^https?:\/\//i.test(url)) {
+              img.crossOrigin = 'anonymous';
+            }
+            img.src = url;
+            cache.set(url, img);
+          }
+          return img.complete && img.naturalWidth > 0 ? img : null;
+        };
+
+        const hTeam = state.homeTeam;
+        const aTeam = state.awayTeam;
+        const hC1 = hTeam.c1 || '#1E293B';
+        const hC2 = hTeam.c2 || '#FFC72C';
+        const aC1 = state.awayKitClash ? aTeam.c2 || '#0284C7' : aTeam.c1 || '#0284C7';
+        const aC2 = state.awayKitClash ? aTeam.c1 || '#FFFFFF' : aTeam.c2 || '#FFFFFF';
+
+        const padX = Math.max(10, Math.round(targetW * 0.015));
+        const padY = Math.max(10, Math.round(targetH * 0.02));
+        const barH = Math.max(30, Math.round(Math.min(targetH * 0.072, 54 * dpr)));
+        const rCard = Math.round(barH * 0.24);
+        const stripeW = Math.max(5, Math.round(barH * 0.16));
+        const logoSize = Math.round(barH * 0.68);
+        const fontAbbr = Math.max(10, Math.round(barH * 0.34));
+        const fontScore = Math.max(12, Math.round(barH * 0.44));
+        const fontClock = Math.max(10, Math.round(barH * 0.32));
+        const fontSub = Math.max(8, Math.round(barH * 0.22));
+        const gap = Math.round(barH * 0.18);
+
+        const homeAbbr = (hTeam.short || hTeam.name.slice(0, 3)).toUpperCase().slice(0, 4);
+        const awayAbbr = (aTeam.short || aTeam.name.slice(0, 3)).toUpperCase().slice(0, 4);
+        const scoreStr = `${state.homeScore}–${state.awayScore}`;
+        const hasPens = Boolean(state.penaltyShootout);
+        const penStr = state.penaltyShootout
+          ? `GP ${state.penaltyShootout.homeScore}–${state.penaltyShootout.awayScore}`
+          : '';
+
+        const cap = state.half === 1 ? HALF_DURATION_SEC : SIM_DURATION_SEC;
+        let clockStr: string;
+        let addedStr = '';
+        if (state.matchTimeSec > cap) {
+          const extraMin = Math.max(1, Math.ceil((state.matchTimeSec - cap) / 60));
+          clockStr = state.half === 1 ? '30:00' : '60:00';
+          addedStr = `+${extraMin}'`;
+        } else {
+          const mm = Math.floor(state.matchTimeSec / 60);
+          const ss = Math.floor(state.matchTimeSec % 60);
+          clockStr = `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+        }
+        const periodLabel =
+          state.phase === 'halftime'
+            ? 'INT'
+            : state.phase === 'fulltime'
+              ? 'FIN'
+              : state.phase === 'penalties'
+                ? 'GP'
+                : state.half === 1
+                  ? '1P'
+                  : '2P';
+
+        ctx.save();
+        ctx.font = `900 ${fontAbbr}px "Inter", system-ui, sans-serif`;
+        const hAbbrW = ctx.measureText(homeAbbr).width;
+        const aAbbrW = ctx.measureText(awayAbbr).width;
+
+        ctx.font = `900 ${fontScore}px "Inter", system-ui, sans-serif`;
+        const scorePillW = Math.max(barH * 1.38, ctx.measureText(scoreStr).width + gap * 2.2);
+
+        const boardW =
+          stripeW +
+          gap +
+          logoSize +
+          gap * 0.8 +
+          hAbbrW +
+          gap * 1.1 +
+          scorePillW +
+          gap * 1.1 +
+          aAbbrW +
+          gap * 0.8 +
+          logoSize +
+          gap +
+          stripeW;
+
+        ctx.font = `800 ${fontClock}px "Inter", system-ui, sans-serif`;
+        const clockMainW = ctx.measureText(clockStr).width;
+        ctx.font = `900 ${fontSub}px "Inter", system-ui, sans-serif`;
+        const addedW = addedStr ? ctx.measureText(addedStr).width + gap * 0.5 : 0;
+        const periodW = ctx.measureText(periodLabel).width + gap * 0.6;
+        const clockPillW = Math.max(barH * 1.55, gap * 1.6 + clockMainW + addedW + periodW);
+
+        // Soft broadcast shadow under white scoreboard
+        ctx.shadowColor = 'rgba(0,0,0,0.42)';
+        ctx.shadowBlur = Math.max(8, barH * 0.25);
+        ctx.shadowOffsetY = Math.max(2, barH * 0.06);
+
+        // Pure WHITE scoreboard body
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.roundRect(padX, padY, boardW, barH, rCard);
+        ctx.fill();
+
+        // Reset shadow for crisp internal details
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+
+        // Clip rounded shape for uniform color edge bars
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(padX, padY, boardW, barH, rCard);
+        ctx.clip();
+
+        // Home uniform stripe (left)
+        ctx.fillStyle = hC1;
+        ctx.fillRect(padX, padY, stripeW, barH);
+        ctx.fillStyle = hC2;
+        ctx.fillRect(padX + stripeW - Math.max(2, stripeW * 0.28), padY, Math.max(2, stripeW * 0.28), barH);
+
+        // Away uniform stripe (right)
+        ctx.fillStyle = aC1;
+        ctx.fillRect(padX + boardW - stripeW, padY, stripeW, barH);
+        ctx.fillStyle = aC2;
+        ctx.fillRect(padX + boardW - stripeW, padY, Math.max(2, stripeW * 0.28), barH);
+        ctx.restore();
+
+        // Subtle outer border on white card
+        ctx.strokeStyle = 'rgba(15,23,42,0.16)';
+        ctx.lineWidth = Math.max(1, dpr);
+        ctx.beginPath();
+        ctx.roundRect(padX, padY, boardW, barH, rCard);
+        ctx.stroke();
+
+        // Helper to draw circular logo or initials emblem
+        const drawClubEmblem = (cx: number, cy: number, logoUrl: string | undefined, c1: string, shortText: string) => {
+          const r = logoSize / 2;
+          const img = getSafeLogo(logoUrl);
+          ctx.save();
+          ctx.fillStyle = img ? '#F8FAFC' : c1;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(15,23,42,0.14)';
+          ctx.lineWidth = Math.max(1, dpr * 0.8);
+          ctx.stroke();
+          if (img) {
+            ctx.beginPath();
+            ctx.arc(cx, cy, r * 0.9, 0, Math.PI * 2);
+            ctx.clip();
+            const scaleFit = Math.min((logoSize * 0.82) / img.naturalWidth, (logoSize * 0.82) / img.naturalHeight);
+            const dw = img.naturalWidth * scaleFit;
+            const dh = img.naturalHeight * scaleFit;
+            ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+          } else {
+            ctx.fillStyle = textOn(c1);
+            ctx.font = `900 ${Math.max(7, Math.round(r * 0.72))}px "Inter", system-ui, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(shortText.slice(0, 3), cx, cy + 0.5);
+          }
+          ctx.restore();
+        };
+
+        const midY = padY + barH / 2;
+        let curX = padX + stripeW + gap;
+
+        // Home logo
+        drawClubEmblem(curX + logoSize / 2, midY, hTeam.logoUrl, hC1, homeAbbr);
+        curX += logoSize + gap * 0.8;
+
+        // Home short name
+        ctx.fillStyle = '#0F172A';
+        ctx.font = `900 ${fontAbbr}px "Inter", system-ui, sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(homeAbbr, curX, midY + 0.5);
+        curX += hAbbrW + gap * 1.1;
+
+        // Center Score pill (front & prominent!)
+        const scoreH = barH * 0.74;
+        const scoreY = midY - scoreH / 2;
+        ctx.fillStyle = '#0F172A';
+        ctx.beginPath();
+        ctx.roundRect(curX, scoreY, scorePillW, scoreH, Math.round(scoreH * 0.24));
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `900 ${fontScore}px "Inter", system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(scoreStr, curX + scorePillW / 2, midY + (hasPens ? -fontSub * 0.28 : 0.5));
+
+        if (hasPens && penStr) {
+          ctx.fillStyle = '#FFC72C';
+          ctx.font = `800 ${Math.max(7, Math.round(fontSub * 0.82))}px "Inter", system-ui, sans-serif`;
+          ctx.fillText(penStr, curX + scorePillW / 2, scoreY + scoreH - fontSub * 0.45);
+        }
+        curX += scorePillW + gap * 1.1;
+
+        // Away short name
+        ctx.fillStyle = '#0F172A';
+        ctx.font = `900 ${fontAbbr}px "Inter", system-ui, sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(awayAbbr, curX, midY + 0.5);
+        curX += aAbbrW + gap * 0.8;
+
+        // Away logo
+        drawClubEmblem(curX + logoSize / 2, midY, aTeam.logoUrl, aC1, awayAbbr);
+
+        // Attached dark Clock pill right next to the white scoreboard
+        const clkX = padX + boardW + Math.max(5, Math.round(gap * 0.65));
+        ctx.shadowColor = 'rgba(0,0,0,0.38)';
+        ctx.shadowBlur = Math.max(6, barH * 0.2);
+        ctx.shadowOffsetY = Math.max(2, barH * 0.05);
+        ctx.fillStyle = 'rgba(15,23,42,0.92)';
+        ctx.beginPath();
+        ctx.roundRect(clkX, padY, clockPillW, barH, rCard);
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = Math.max(1, dpr);
+        ctx.stroke();
+
+        // Period badge (1P/2P/GP/INT/FIN)
+        let cxText = clkX + gap * 0.8;
+        ctx.fillStyle = state.phase === 'playing' ? '#EF4444' : '#FFC72C';
+        ctx.font = `900 ${fontSub}px "Inter", system-ui, sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(periodLabel, cxText, midY + 0.5);
+        cxText += periodW;
+
+        // Live match minutes:seconds
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `800 ${fontClock}px "Inter", system-ui, sans-serif`;
+        ctx.fillText(clockStr, cxText, midY + 0.5);
+        if (addedStr) {
+          cxText += clockMainW + gap * 0.35;
+          ctx.fillStyle = '#FFC72C';
+          ctx.font = `900 ${fontSub}px "Inter", system-ui, sans-serif`;
+          ctx.fillText(addedStr, cxText, midY + 0.5);
+        }
+
+        ctx.restore();
+      }
+
       // Broadcast Set-Piece Transition Banner pinned cleanly to viewport
       if (state.phase === 'set_piece' && state.setPiece) {
         const sp = state.setPiece;
@@ -1094,7 +1353,7 @@ export function LiveButtonPitch({
         )}
 
         {selectedInfo && (
-          <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2.5 rounded-xl bg-black/75 px-3 py-2 text-xs text-white backdrop-blur-xs">
+          <div className="pointer-events-none absolute left-3 top-16 flex items-center gap-2.5 rounded-xl bg-black/75 px-3 py-2 text-xs text-white backdrop-blur-xs">
             <span
               className="inline-flex h-7 w-7 items-center justify-center rounded-full font-mono-num text-xs font-extrabold ring-2 ring-white/70"
               style={{ backgroundColor: selectedInfo.c1, color: textOn(selectedInfo.c1) }}

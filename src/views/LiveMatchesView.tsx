@@ -26,7 +26,20 @@ import {
 import { TeamBadge } from '../components/Badges';
 import { LiveButtonPitch } from '../components/LiveButtonPitch';
 import { TacticsEditorPanel } from '../components/TacticsEditorPanel';
+import { YouTubeLivePanel } from '../components/YouTubeLivePanel';
 import { resolveEdition } from '../data/seedData';
+import {
+  buildStreamWebSocketUrl,
+  checkStreamRelayHealth,
+  clearYouTubeConnection,
+  connectYouTubeAccount,
+  createYouTubeLiveSession,
+  getCachedYouTubeChannel,
+  getCachedYouTubeToken,
+  transitionYouTubeBroadcast,
+  type YouTubeChannelInfo,
+  type YouTubeLiveSession,
+} from '../lib/youtubeLive';
 import {
   applyTacticsLive,
   clearDecisionDiagnostics,
@@ -422,16 +435,229 @@ export function LiveMatchesView({
     }
   }, [isModerator, cleanupRecordingUrl, matchTeams.home.short, matchTeams.away.short]);
 
+  // Moderator-only YouTube Live Broadcast & RTMP relay state
+  const [ytChannel, setYtChannel] = useState<YouTubeChannelInfo | null>(() =>
+    getCachedYouTubeChannel()
+  );
+  const [ytConnecting, setYtConnecting] = useState(false);
+  const [ytRelayAvailable, setYtRelayAvailable] = useState(false);
+  const [ytAutoStart, setYtAutoStart] = useState(true);
+  const [ytPrivacy, setYtPrivacy] = useState<'public' | 'unlisted' | 'private'>('unlisted');
+  const [ytSession, setYtSession] = useState<YouTubeLiveSession | null>(null);
+  const [ytIsStreaming, setYtIsStreaming] = useState(false);
+  const [ytError, setYtError] = useState<string | null>(null);
+  const ytWsRef = useRef<WebSocket | null>(null);
+  const ytRecorderRef = useRef<MediaRecorder | null>(null);
+  const ytSessionRef = useRef<YouTubeLiveSession | null>(null);
+  ytSessionRef.current = ytSession;
+
+  useEffect(() => {
+    if (!isModerator) return;
+    let active = true;
+    checkStreamRelayHealth()
+      .then((h) => {
+        if (active) setYtRelayAvailable(h.available && h.ffmpeg);
+      })
+      .catch(() => {
+        if (active) setYtRelayAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isModerator]);
+
+  const stopYouTubeRelayOnly = useCallback(() => {
+    const rec = ytRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+    }
+    ytRecorderRef.current = null;
+    const ws = ytWsRef.current;
+    if (ws) {
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'stop' }));
+        }
+        ws.close();
+      } catch {
+        // ignore
+      }
+    }
+    ytWsRef.current = null;
+    setYtIsStreaming(false);
+  }, []);
+
+  const stopYouTubeBroadcast = useCallback(async () => {
+    stopYouTubeRelayOnly();
+    const activeSession = ytSessionRef.current;
+    const token = getCachedYouTubeToken();
+    if (activeSession && activeSession.status !== 'complete') {
+      setYtSession((prev) => (prev ? { ...prev, status: 'complete' } : null));
+      if (token) {
+        try {
+          await transitionYouTubeBroadcast(token, activeSession.broadcastId, 'complete');
+        } catch {
+          // auto-stop on YouTube handles closing when stream stops
+        }
+      }
+    }
+  }, [stopYouTubeRelayOnly]);
+
+  const startYouTubeRelay = useCallback(
+    (session: YouTubeLiveSession) => {
+      const canvas = pitchCanvasRef.current;
+      const token = getCachedYouTubeToken();
+      if (
+        !canvas ||
+        !token ||
+        !ytRelayAvailable ||
+        typeof MediaRecorder === 'undefined' ||
+        !('captureStream' in canvas)
+      ) {
+        return;
+      }
+      stopYouTubeRelayOnly();
+      try {
+        const ws = new WebSocket(buildStreamWebSocketUrl());
+        ytWsRef.current = ws;
+
+        ws.onopen = () => {
+          ws.send(
+            JSON.stringify({
+              type: 'start',
+              rtmpUrl: session.rtmpUrl,
+              streamKey: session.streamKey,
+              accessToken: token,
+            })
+          );
+        };
+
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(String(ev.data)) as { type?: string; message?: string };
+            if (msg.type === 'ready') {
+              const videoStream = canvas.captureStream(30);
+              const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+              const audioTrack = matchAudio.getRecordingAudioTrack();
+              if (audioTrack) tracks.push(audioTrack);
+              const stream = new MediaStream(tracks);
+              const mimeType =
+                ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'].find(
+                  (m) => MediaRecorder.isTypeSupported(m)
+                ) || '';
+              const rec = mimeType
+                ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2_500_000 })
+                : new MediaRecorder(stream);
+              rec.ondataavailable = (chunkEv) => {
+                if (
+                  chunkEv.data &&
+                  chunkEv.data.size > 0 &&
+                  ytWsRef.current?.readyState === WebSocket.OPEN
+                ) {
+                  ytWsRef.current.send(chunkEv.data);
+                }
+              };
+              rec.start(250);
+              ytRecorderRef.current = rec;
+              setYtIsStreaming(true);
+              setYtSession((prev) => (prev ? { ...prev, status: 'live' } : null));
+              // Best-effort transition to live (enableAutoStart already starts when frames arrive)
+              transitionYouTubeBroadcast(token, session.broadcastId, 'live').catch(() => {});
+            } else if (msg.type === 'error') {
+              setYtError(msg.message || 'Erro no envio da transmissão ao vivo.');
+              stopYouTubeRelayOnly();
+            }
+          } catch {
+            // ignore non-JSON
+          }
+        };
+
+        ws.onerror = () => {
+          setYtError('Ligação ao servidor de transmissão interrompida.');
+          stopYouTubeRelayOnly();
+        };
+
+        ws.onclose = () => {
+          setYtIsStreaming(false);
+        };
+      } catch {
+        setYtError('Não foi possível iniciar o envio de vídeo para o YouTube.');
+        stopYouTubeRelayOnly();
+      }
+    },
+    [ytRelayAvailable, stopYouTubeRelayOnly]
+  );
+
+  const launchYouTubeLive = useCallback(async () => {
+    if (!isModerator) return;
+    const token = getCachedYouTubeToken();
+    if (!token) {
+      setYtError('Liga primeiro o canal da VDB2 Sports no YouTube.');
+      return;
+    }
+    setYtError(null);
+    try {
+      const title = `${matchTeams.home.name} vs ${matchTeams.away.name} · ${matchTeams.label}`;
+      const description = `Transmissão ao vivo Tenika 7×7 (2×30') — ${matchTeams.home.name} vs ${matchTeams.away.name}${matchTeams.stadium ? ` · ${matchTeams.stadium}` : ''}.`;
+      const created = await createYouTubeLiveSession(token, {
+        title,
+        description,
+        privacyStatus: ytPrivacy,
+      });
+      setYtSession(created);
+      if (ytRelayAvailable) {
+        startYouTubeRelay(created);
+      }
+    } catch (err) {
+      setYtError(err instanceof Error ? err.message : 'Erro ao iniciar transmissão no YouTube.');
+    }
+  }, [
+    isModerator,
+    matchTeams.home.name,
+    matchTeams.away.name,
+    matchTeams.label,
+    matchTeams.stadium,
+    ytPrivacy,
+    ytRelayAvailable,
+    startYouTubeRelay,
+  ]);
+
+  const handleConnectYouTube = async () => {
+    setYtConnecting(true);
+    setYtError(null);
+    try {
+      const res = await connectYouTubeAccount();
+      setYtChannel(res.channel);
+    } catch (err) {
+      setYtError(err instanceof Error ? err.message : 'Não foi possível ligar o canal YouTube.');
+    } finally {
+      setYtConnecting(false);
+    }
+  };
+
+  const handleDisconnectYouTube = () => {
+    stopYouTubeRelayOnly();
+    clearYouTubeConnection();
+    setYtChannel(null);
+    setYtSession(null);
+    setYtError(null);
+  };
+
   useEffect(() => {
     return () => {
       matchAudio.updateCrowdAmbience(false, 0.5, false);
       stopRecording();
+      stopYouTubeRelayOnly();
       setRecordingUrl((prev) => {
         cleanupRecordingUrl(prev);
         return null;
       });
     };
-  }, [stopRecording, cleanupRecordingUrl]);
+  }, [stopRecording, stopYouTubeRelayOnly, cleanupRecordingUrl]);
 
   // Keep live match no-draw flag synced when user toggles it before kickoff
   useEffect(() => {
@@ -452,6 +678,7 @@ export function LiveMatchesView({
     (home: Team, away: Team, hTac: TeamTactics, aTac: TeamTactics) => {
       matchAudio.updateCrowdAmbience(false, 0.5, false);
       stopRecording();
+      stopYouTubeRelayOnly();
       setRecordingUrl((prev) => {
         cleanupRecordingUrl(prev);
         return null;
@@ -466,7 +693,7 @@ export function LiveMatchesView({
       setSnapshot(takeSnapshot(simRef.current));
       setRenderNonce((n) => n + 1);
     },
-    [tuning, effectiveNoDraw, stopRecording, cleanupRecordingUrl]
+    [tuning, effectiveNoDraw, stopRecording, stopYouTubeRelayOnly, cleanupRecordingUrl]
   );
 
   const handleTuningChange = (patch: Partial<SimTuning>) => {
@@ -541,6 +768,7 @@ export function LiveMatchesView({
           matchAudio.updateCrowdAmbience(false, 0.5, false);
           if (st.phase === 'fulltime') {
             stopRecording();
+            void stopYouTubeBroadcast();
           }
           setRenderNonce((n) => n + 1);
           return;
@@ -551,7 +779,7 @@ export function LiveMatchesView({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isRunning, speed, stopRecording]);
+  }, [isRunning, speed, stopRecording, stopYouTubeBroadcast]);
 
   const handleHomeTacticsChange = (next: TeamTactics) => {
     setHomeTactics(next);
@@ -581,7 +809,12 @@ export function LiveMatchesView({
     const st = simRef.current;
     if (st.phase === 'prematch') {
       startKickoff(st);
-      if (isModerator) startRecording();
+      if (isModerator) {
+        startRecording();
+        if (ytChannel && ytAutoStart && !ytSessionRef.current) {
+          void launchYouTubeLive();
+        }
+      }
       setSnapshot(takeSnapshot(st));
       setRenderNonce((n) => n + 1);
       setIsRunning(true);
@@ -1166,6 +1399,30 @@ export function LiveMatchesView({
           </div>
         )}
       </section>
+
+      {/* Moderator-only YouTube Live broadcast integration */}
+      {isModerator && (
+        <YouTubeLivePanel
+          channel={ytChannel}
+          connecting={ytConnecting}
+          relayAvailable={ytRelayAvailable}
+          autoStart={ytAutoStart}
+          privacyStatus={ytPrivacy}
+          session={ytSession}
+          isStreaming={ytIsStreaming}
+          error={ytError}
+          onConnect={handleConnectYouTube}
+          onDisconnect={handleDisconnectYouTube}
+          onToggleAutoStart={setYtAutoStart}
+          onChangePrivacy={setYtPrivacy}
+          onStartManual={() => {
+            matchAudio.unlock();
+            void launchYouTubeLive();
+          }}
+          onStopBroadcast={() => void stopYouTubeBroadcast()}
+          onClearError={() => setYtError(null)}
+        />
+      )}
 
       {/* Centerpiece Button Soccer Canvas */}
       <LiveButtonPitch
