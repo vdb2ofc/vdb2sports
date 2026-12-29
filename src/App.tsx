@@ -3,12 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AccountModal } from './components/AccountModal';
 import { Header, type NavSection } from './components/Header';
-import { loadUniverse, saveUniverse } from './data/storage';
+import {
+  deduplicateTeams,
+  loadUniverse,
+  reconcileGroupsWithFormat,
+  saveUniverse,
+} from './data/storage';
 import { TRANSLATIONS } from './i18n/translations';
 import { useAuth } from './lib/AuthContext';
+import { loadPublicWorld } from './lib/cloudSync';
 import type { Lang, Theme, UniverseData } from './types/sports';
 import { CompetitionDetailView } from './views/CompetitionDetailView';
 import { CompetitionsView } from './views/CompetitionsView';
@@ -50,12 +56,13 @@ function getHashView(): string {
 }
 
 export default function App() {
-  const { user } = useAuth();
+  const { user, isModerator } = useAuth();
   const [universe, setUniverse] = useState<UniverseData>(() => loadUniverse());
   const [lang, setLang] = useState<Lang>(() => getInitialLang());
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
   const [view, setView] = useState<string>(() => getHashView());
   const [accountOpen, setAccountOpen] = useState(false);
+  const publicSyncRanRef = useRef(false);
 
   const [managerTarget, setManagerTarget] = useState<{
     subTab: ManagerSubTab;
@@ -100,9 +107,33 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const handleUpdateUniverse = (next: UniverseData) => {
+  useEffect(() => {
+    if (publicSyncRanRef.current) return;
+    publicSyncRanRef.current = true;
+    let active = true;
+    const baseline = universe;
+    loadPublicWorld(baseline)
+      .then((pub) => {
+        if (!active || !pub || pub.teams.length === 0) return;
+        const pubTs = pub.updatedAt ? Date.parse(pub.updatedAt) : NaN;
+        const localTs = baseline.updatedAt ? Date.parse(baseline.updatedAt) : NaN;
+        if (Number.isFinite(pubTs) && (!Number.isFinite(localTs) || pubTs > localTs)) {
+          const cleaned = reconcileGroupsWithFormat(deduplicateTeams(pub).data).data;
+          setUniverse(cleaned);
+          saveUniverse(cleaned, true);
+        }
+      })
+      .catch(() => {
+        // Ignore public sync failures when offline or before first publish
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleUpdateUniverse = (next: UniverseData, preserveTimestamp = false) => {
     setUniverse(next);
-    saveUniverse(next);
+    saveUniverse(next, preserveTimestamp);
   };
 
   const navigate = (nextView: string) => {
@@ -163,6 +194,7 @@ export default function App() {
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
         branding={universe.branding}
         user={user}
+        isModerator={isModerator}
         onOpenAccount={() => setAccountOpen(true)}
       />
 

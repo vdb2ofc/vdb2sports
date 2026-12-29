@@ -106,6 +106,168 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(userId)/worlds/$(worldId)).data.ownerId == request.auth.uid;
     }
 
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isModerator() {
+      return isVerified() && (
+        request.auth.token.email == 'martimf179@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidPublicWorld(data, worldId) {
+      return data.keys().hasAll(['worldId', 'name', 'publishedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'worldId', 'name', 'siteName', 'siteLogoUrl',
+          'disableAutoNews', 'hiddenAutoNewsIds',
+          'compCount', 'teamCount', 'editionCount', 'newsCount',
+          'publishedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.worldId is string && data.worldId == worldId && isValidId(data.worldId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidOptionalString(data, 'siteName', 120)
+        && isValidOptionalString(data, 'siteLogoUrl', 250000)
+        && isValidOptionalBool(data, 'disableAutoNews')
+        && isValidBoundedStringList(data, 'hiddenAutoNewsIds', 200)
+        && isValidOptionalInt(data, 'compCount', 0, 500)
+        && isValidOptionalInt(data, 'teamCount', 0, 2000)
+        && isValidOptionalInt(data, 'editionCount', 0, 2000)
+        && isValidOptionalInt(data, 'newsCount', 0, 1000)
+        && data.publishedBy is string && data.publishedBy == request.auth.uid && isValidId(data.publishedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicWorldRecord(data) {
+      return data.keys().hasAll(['id', 'payload', 'publishedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'payload', 'publishedBy', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.payload is map
+        && data.publishedBy is string && data.publishedBy == request.auth.uid && isValidId(data.publishedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function publicWorldExists(worldId) {
+      return exists(/databases/$(database)/documents/public_world/$(worldId));
+    }
+
+    // === /admins/{adminUid} (Read-only Moderator Registry) ===
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isModerator());
+      allow list: if isModerator();
+      allow create, update, delete: if false;
+    }
+
+    // === /public_world/{worldId} (Public Read, Verified Moderator Write) ===
+    match /public_world/{worldId} {
+      allow get: if isValidId(worldId);
+      allow list: if false;
+      allow create: if isModerator()
+        && isValidId(worldId)
+        && isValidPublicWorld(incoming(), worldId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isModerator()
+        && isValidId(worldId)
+        && isValidPublicWorld(incoming(), worldId)
+        && incoming().worldId == existing().worldId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'siteName', 'siteLogoUrl',
+          'disableAutoNews', 'hiddenAutoNewsIds',
+          'compCount', 'teamCount', 'editionCount', 'newsCount',
+          'publishedBy', 'updatedAt'
+        ]);
+      allow delete: if isModerator() && isValidId(worldId);
+
+      // === /competitions/{compDocId} ===
+      match /competitions/{compDocId} {
+        allow get: if isValidId(worldId) && isValidId(compDocId);
+        allow list: if isValidId(worldId);
+        allow create: if isModerator()
+          && isValidId(worldId)
+          && isValidId(compDocId)
+          && isValidPublicWorldRecord(incoming())
+          && incoming().updatedAt == request.time
+          && publicWorldExists(worldId);
+        allow update: if isModerator()
+          && isValidId(worldId)
+          && isValidId(compDocId)
+          && isValidPublicWorldRecord(incoming())
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'publishedBy', 'updatedAt'])
+          && publicWorldExists(worldId);
+        allow delete: if isModerator() && isValidId(worldId) && isValidId(compDocId) && publicWorldExists(worldId);
+      }
+
+      // === /teams/{teamDocId} ===
+      match /teams/{teamDocId} {
+        allow get: if isValidId(worldId) && isValidId(teamDocId);
+        allow list: if isValidId(worldId);
+        allow create: if isModerator()
+          && isValidId(worldId)
+          && isValidId(teamDocId)
+          && isValidPublicWorldRecord(incoming())
+          && incoming().updatedAt == request.time
+          && publicWorldExists(worldId);
+        allow update: if isModerator()
+          && isValidId(worldId)
+          && isValidId(teamDocId)
+          && isValidPublicWorldRecord(incoming())
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'publishedBy', 'updatedAt'])
+          && publicWorldExists(worldId);
+        allow delete: if isModerator() && isValidId(worldId) && isValidId(teamDocId) && publicWorldExists(worldId);
+      }
+
+      // === /editions/{editionDocId} ===
+      match /editions/{editionDocId} {
+        allow get: if isValidId(worldId) && isValidId(editionDocId);
+        allow list: if isValidId(worldId);
+        allow create: if isModerator()
+          && isValidId(worldId)
+          && isValidId(editionDocId)
+          && isValidPublicWorldRecord(incoming())
+          && incoming().updatedAt == request.time
+          && publicWorldExists(worldId);
+        allow update: if isModerator()
+          && isValidId(worldId)
+          && isValidId(editionDocId)
+          && isValidPublicWorldRecord(incoming())
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'publishedBy', 'updatedAt'])
+          && publicWorldExists(worldId);
+        allow delete: if isModerator() && isValidId(worldId) && isValidId(editionDocId) && publicWorldExists(worldId);
+      }
+
+      // === /news/{newsDocId} ===
+      match /news/{newsDocId} {
+        allow get: if isValidId(worldId) && isValidId(newsDocId);
+        allow list: if isValidId(worldId);
+        allow create: if isModerator()
+          && isValidId(worldId)
+          && isValidId(newsDocId)
+          && isValidPublicWorldRecord(incoming())
+          && incoming().updatedAt == request.time
+          && publicWorldExists(worldId);
+        allow update: if isModerator()
+          && isValidId(worldId)
+          && isValidId(newsDocId)
+          && isValidPublicWorldRecord(incoming())
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'publishedBy', 'updatedAt'])
+          && publicWorldExists(worldId);
+        allow delete: if isModerator() && isValidId(worldId) && isValidId(newsDocId) && publicWorldExists(worldId);
+      }
+    }
+
     // === /users/{userId} (PII Isolated — Owner Only) ===
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);

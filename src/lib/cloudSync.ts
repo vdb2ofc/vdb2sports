@@ -17,7 +17,9 @@ import type { Competition, CustomNewsItem, StoredEdition, Team, UniverseData } f
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 const DEFAULT_WORLD_ID = 'default';
+const PUBLIC_WORLD_ID = 'main';
 const MAX_LOGO_BYTES = 240_000;
+export const MODERATOR_EMAILS = ['martimf179@gmail.com'] as const;
 
 export interface CloudWorldMeta {
   worldId: string;
@@ -28,6 +30,17 @@ export interface CloudWorldMeta {
   editionCount: number;
   newsCount: number;
   updatedAtIso: string | null;
+}
+
+export interface PublicWorldMeta extends CloudWorldMeta {
+  publishedBy?: string;
+}
+
+export function isEmailModerator(user: User | null): boolean {
+  if (!user || !user.emailVerified || !user.email) return false;
+  return MODERATOR_EMAILS.includes(
+    user.email.trim().toLowerCase() as (typeof MODERATOR_EMAILS)[number]
+  );
 }
 
 export function toSafeDocId(raw: string): string {
@@ -402,5 +415,298 @@ export async function unfollowTeamInCloud(uid: string, teamId: string): Promise<
     await deleteDoc(doc(db, 'users', uid, 'follows', docId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function checkIsModerator(user: User | null): Promise<boolean> {
+  if (!user || !user.emailVerified) return false;
+  if (isEmailModerator(user)) return true;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchPublicWorldMeta(): Promise<PublicWorldMeta | null> {
+  const path = `public_world/${PUBLIC_WORLD_ID}`;
+  try {
+    const snap = await getDoc(doc(db, 'public_world', PUBLIC_WORLD_ID));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const updatedRaw = data.updatedAt;
+    const updatedAtIso =
+      updatedRaw && typeof updatedRaw.toDate === 'function'
+        ? updatedRaw.toDate().toISOString()
+        : null;
+    return {
+      worldId: String(data.worldId ?? PUBLIC_WORLD_ID),
+      name: String(data.name ?? 'VDB2 Sports'),
+      siteName: typeof data.siteName === 'string' ? data.siteName : undefined,
+      compCount: Number(data.compCount ?? 0),
+      teamCount: Number(data.teamCount ?? 0),
+      editionCount: Number(data.editionCount ?? 0),
+      newsCount: Number(data.newsCount ?? 0),
+      publishedBy: typeof data.publishedBy === 'string' ? data.publishedBy : undefined,
+      updatedAtIso,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function commitPublicSubcollectionSync(
+  uid: string,
+  subName: 'competitions' | 'teams' | 'editions' | 'news',
+  items: { rawId: string; payload: Record<string, unknown> }[]
+): Promise<void> {
+  const colPath = `public_world/${PUBLIC_WORLD_ID}/${subName}`;
+  const colRef = collection(db, 'public_world', PUBLIC_WORLD_ID, subName);
+
+  const existingIds = new Set<string>();
+  try {
+    const q = query(colRef, limit(1000));
+    const snap = await getDocs(q);
+    snap.forEach((d) => existingIds.add(d.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+
+  const nextIds = new Set<string>();
+  const ops: { type: 'set' | 'delete'; docId: string; data?: Record<string, unknown> }[] = [];
+
+  for (const item of items) {
+    const docId = toSafeDocId(item.rawId);
+    nextIds.add(docId);
+    ops.push({
+      type: 'set',
+      docId,
+      data: {
+        id: item.rawId.slice(0, 128),
+        payload: stripUndefined(item.payload),
+        publishedBy: uid,
+        updatedAt: serverTimestamp(),
+      },
+    });
+  }
+
+  existingIds.forEach((oldId) => {
+    if (!nextIds.has(oldId)) {
+      ops.push({ type: 'delete', docId: oldId });
+    }
+  });
+
+  for (let i = 0; i < ops.length; i += 350) {
+    const chunk = ops.slice(i, i + 350);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      const ref = doc(colRef, op.docId);
+      if (op.type === 'set' && op.data) {
+        batch.set(ref, op.data);
+      } else {
+        batch.delete(ref);
+      }
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, colPath);
+    }
+  }
+}
+
+export async function publishPublicWorld(
+  uid: string,
+  universe: UniverseData
+): Promise<{ skippedLogos: number; meta: PublicWorldMeta }> {
+  const worldPath = `public_world/${PUBLIC_WORLD_ID}`;
+  const worldRef = doc(db, 'public_world', PUBLIC_WORLD_ID);
+  let skippedLogos = 0;
+
+  const siteLogo = clampLogo(universe.branding?.siteLogoUrl);
+  if (universe.branding?.siteLogoUrl && !siteLogo) skippedLogos++;
+
+  try {
+    const snap = await getDoc(worldRef);
+    const baseData: DocumentData = {
+      name: (universe.branding?.siteName || 'VDB2 Sports').slice(0, 120),
+      siteName: (universe.branding?.siteName || 'VDB2 Sports').slice(0, 120),
+      disableAutoNews: Boolean(universe.disableAutoNews),
+      hiddenAutoNewsIds: (universe.hiddenAutoNewsIds ?? []).slice(0, 200),
+      compCount: universe.competitions.length,
+      teamCount: universe.teams.length,
+      editionCount: Object.keys(universe.editions).length,
+      newsCount: universe.customNews.length,
+      publishedBy: uid,
+      updatedAt: serverTimestamp(),
+    };
+    if (siteLogo) baseData.siteLogoUrl = siteLogo;
+
+    if (!snap.exists()) {
+      await setDoc(worldRef, {
+        worldId: PUBLIC_WORLD_ID,
+        ...baseData,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(worldRef, baseData, { merge: true });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, worldPath);
+  }
+
+  const compItems = universe.competitions.map((c) => {
+    const logoUrl = clampLogo(c.logoUrl);
+    if (c.logoUrl && !logoUrl) skippedLogos++;
+    return {
+      rawId: c.id,
+      payload: { ...c, logoUrl } as unknown as Record<string, unknown>,
+    };
+  });
+
+  const teamItems = universe.teams.map((t) => {
+    const logoUrl = clampLogo(t.logoUrl);
+    if (t.logoUrl && !logoUrl) skippedLogos++;
+    return {
+      rawId: t.id,
+      payload: { ...t, logoUrl } as unknown as Record<string, unknown>,
+    };
+  });
+
+  const editionItems = Object.entries(universe.editions).map(([k, ed]) => ({
+    rawId: k,
+    payload: ed as unknown as Record<string, unknown>,
+  }));
+
+  const newsItems = universe.customNews.map((n) => {
+    const imageUrl = clampLogo(n.imageUrl);
+    if (n.imageUrl && !imageUrl) skippedLogos++;
+    return {
+      rawId: n.id,
+      payload: { ...n, imageUrl } as unknown as Record<string, unknown>,
+    };
+  });
+
+  await Promise.all([
+    commitPublicSubcollectionSync(uid, 'competitions', compItems),
+    commitPublicSubcollectionSync(uid, 'teams', teamItems),
+    commitPublicSubcollectionSync(uid, 'editions', editionItems),
+    commitPublicSubcollectionSync(uid, 'news', newsItems),
+  ]);
+
+  return {
+    skippedLogos,
+    meta: {
+      worldId: PUBLIC_WORLD_ID,
+      name: (universe.branding?.siteName || 'VDB2 Sports').slice(0, 120),
+      siteName: universe.branding?.siteName,
+      compCount: universe.competitions.length,
+      teamCount: universe.teams.length,
+      editionCount: Object.keys(universe.editions).length,
+      newsCount: universe.customNews.length,
+      publishedBy: uid,
+      updatedAtIso: new Date().toISOString(),
+    },
+  };
+}
+
+/** Loads the moderator-published public world, preserving oversized local logos that Firestore skips. */
+export async function loadPublicWorld(fallback?: UniverseData): Promise<UniverseData | null> {
+  const worldRef = doc(db, 'public_world', PUBLIC_WORLD_ID);
+  let worldSnap;
+  try {
+    worldSnap = await getDoc(worldRef);
+  } catch {
+    return null;
+  }
+  if (!worldSnap.exists()) return null;
+  const worldData = worldSnap.data();
+
+  const readPublicSub = async <T,>(
+    subName: 'competitions' | 'teams' | 'editions' | 'news',
+    maxItems: number
+  ): Promise<{ id: string; payload: T }[]> => {
+    const q = query(
+      collection(db, 'public_world', PUBLIC_WORLD_ID, subName),
+      limit(maxItems)
+    );
+    const snap = await getDocs(q);
+    const out: { id: string; payload: T }[] = [];
+    snap.forEach((d) => {
+      const row = d.data();
+      if (row && typeof row.id === 'string' && row.payload && typeof row.payload === 'object') {
+        out.push({ id: row.id, payload: row.payload as T });
+      }
+    });
+    return out;
+  };
+
+  try {
+    const [comps, teams, editionsArr, news] = await Promise.all([
+      readPublicSub<Competition>('competitions', 500),
+      readPublicSub<Team>('teams', 1000),
+      readPublicSub<StoredEdition>('editions', 1000),
+      readPublicSub<CustomNewsItem>('news', 500),
+    ]);
+
+    const fallbackCompLogos = new Map<string, string>();
+    const fallbackTeamLogos = new Map<string, string>();
+    const fallbackNewsImages = new Map<string, string>();
+    fallback?.competitions.forEach((c) => {
+      if (c.logoUrl) fallbackCompLogos.set(c.id, c.logoUrl);
+    });
+    fallback?.teams.forEach((t) => {
+      if (t.logoUrl) fallbackTeamLogos.set(t.id, t.logoUrl);
+    });
+    fallback?.customNews.forEach((n) => {
+      if (n.imageUrl) fallbackNewsImages.set(n.id, n.imageUrl);
+    });
+
+    const editions: Record<string, StoredEdition> = {};
+    editionsArr.forEach(({ id, payload }) => {
+      editions[id] = payload;
+    });
+
+    const updatedRaw = worldData.updatedAt;
+    const updatedAt =
+      updatedRaw && typeof updatedRaw.toDate === 'function'
+        ? updatedRaw.toDate().toISOString()
+        : new Date().toISOString();
+
+    return {
+      version: 1,
+      updatedAt,
+      competitions: comps.map((c) => ({
+        ...c.payload,
+        logoUrl: c.payload.logoUrl || fallbackCompLogos.get(c.payload.id),
+      })),
+      teams: teams.map((t) => ({
+        ...t.payload,
+        logoUrl: t.payload.logoUrl || fallbackTeamLogos.get(t.payload.id),
+      })),
+      editions,
+      customNews: news
+        .map((n) => ({
+          ...n.payload,
+          imageUrl: n.payload.imageUrl || fallbackNewsImages.get(n.payload.id),
+        }))
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+      hiddenAutoNewsIds: Array.isArray(worldData.hiddenAutoNewsIds)
+        ? worldData.hiddenAutoNewsIds
+        : [],
+      disableAutoNews: Boolean(worldData.disableAutoNews),
+      branding: {
+        siteName:
+          typeof worldData.siteName === 'string'
+            ? worldData.siteName
+            : fallback?.branding?.siteName || 'VDB2 Sports',
+        siteLogoUrl:
+          (typeof worldData.siteLogoUrl === 'string' ? worldData.siteLogoUrl : undefined) ||
+          fallback?.branding?.siteLogoUrl,
+      },
+    };
+  } catch {
+    return null;
   }
 }

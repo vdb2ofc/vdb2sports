@@ -231,6 +231,115 @@
         }
       },
       "required": ["ownerId", "teamId", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Read-only moderator role document provisioned exclusively via backend/console.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["moderator", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role"]
+    },
+    "PublicWorld": {
+      "title": "PublicWorld",
+      "description": "Publicly readable sports universe metadata published exclusively by verified moderators.",
+      "type": "object",
+      "properties": {
+        "worldId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "siteName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "siteLogoUrl": {
+          "type": "string",
+          "maxLength": 250000
+        },
+        "disableAutoNews": {
+          "type": "boolean"
+        },
+        "hiddenAutoNewsIds": {
+          "type": "array",
+          "description": "Bounded list of hidden auto news IDs (max 200)."
+        },
+        "compCount": {
+          "type": "integer"
+        },
+        "teamCount": {
+          "type": "integer"
+        },
+        "editionCount": {
+          "type": "integer"
+        },
+        "newsCount": {
+          "type": "integer"
+        },
+        "publishedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["worldId", "name", "publishedBy", "createdAt", "updatedAt"]
+    },
+    "PublicWorldRecord": {
+      "title": "PublicWorldRecord",
+      "description": "Individual public competition, team, edition, or news document published by a moderator.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "payload": {
+          "type": "object",
+          "description": "Native Firestore map representing the published domain entity."
+        },
+        "publishedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "payload", "publishedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -261,6 +370,30 @@
     "/users/{userId}/follows/{followDocId}": {
       "schema": { "$ref": "#/entities/FollowRecord" },
       "description": "Clubs and national teams followed by the owning authenticated user."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Server/console-managed moderator registry. Clients cannot create, update, or delete."
+    },
+    "/public_world/{worldId}": {
+      "schema": { "$ref": "#/entities/PublicWorld" },
+      "description": "Publicly readable sports universe metadata, writable only by verified moderators."
+    },
+    "/public_world/{worldId}/competitions/{compDocId}": {
+      "schema": { "$ref": "#/entities/PublicWorldRecord" },
+      "description": "Public competitions published by verified moderators."
+    },
+    "/public_world/{worldId}/teams/{teamDocId}": {
+      "schema": { "$ref": "#/entities/PublicWorldRecord" },
+      "description": "Public clubs and nations published by verified moderators."
+    },
+    "/public_world/{worldId}/editions/{editionDocId}": {
+      "schema": { "$ref": "#/entities/PublicWorldRecord" },
+      "description": "Public season editions published by verified moderators."
+    },
+    "/public_world/{worldId}/news/{newsDocId}": {
+      "schema": { "$ref": "#/entities/PublicWorldRecord" },
+      "description": "Public custom news articles published by verified moderators."
     }
   }
 }

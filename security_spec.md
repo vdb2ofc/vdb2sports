@@ -20,3 +20,13 @@
 10. User A updating `/users/userA/worlds/default/editions/petalas-2026` with invalid ID containing `$` or `> 128` chars (ID poisoning).
 11. User A writing `/users/userA/worlds/default` with `hiddenAutoNewsIds` list length `> 200` (array exhaustion).
 12. User A writing `/users/userA/worlds/default/news/n1` with non-map `payload: "string"` (value poisoning).
+13. Regular user writing `/admins/{uid}` to self-assign moderator privileges (privilege escalation).
+14. Unverified user with spoofed email `martimf179@gmail.com` (`email_verified: false`) writing `/public_world/main` (email spoofing).
+15. Non-moderator signed-in user updating or deleting `/public_world/main/teams/t1` (unauthorized public mutation).
+16. Moderator writing `/public_world/main/competitions/c1` with `publishedBy` set to another UID or missing `request.time` (integrity violation).
+
+## 3. Moderator & Public World Invariants
+1. **Verified Moderator Gate**: `isModerator()` strictly requires `request.auth != null && request.auth.token.email_verified == true` AND either `request.auth.token.email == 'martimf179@gmail.com'` OR `exists(/databases/$(database)/documents/admins/$(request.auth.uid))`.
+2. **No Self-Assigned Roles**: `/admins/{adminUid}` denies all client writes (`create`, `update`, `delete`).
+3. **Public Read / Moderator Write**: `/public_world/{worldId}` and its subcollections contain zero PII and are readable by any visitor (`get`, `list`), while writes are strictly gated by `isModerator()`, `isValidId()`, validation blueprint helpers, parent existence (`exists()`), and server timestamps (`request.time`).
+

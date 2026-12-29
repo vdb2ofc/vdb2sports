@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Moon, Sun, User } from 'lucide-react';
+import { Moon, Shield, Sun, User } from 'lucide-react';
 import { TRANSLATIONS } from '../i18n/translations';
 import type { Lang, SiteBranding, Theme } from '../types/sports';
 
@@ -20,6 +20,7 @@ interface HeaderProps {
   onToggleTheme: () => void;
   branding?: SiteBranding;
   user?: HeaderUser | null;
+  isModerator?: boolean;
   onOpenAccount: () => void;
 }
 
@@ -32,6 +33,7 @@ export function Header({
   onToggleTheme,
   branding,
   user,
+  isModerator,
   onOpenAccount,
 }: HeaderProps) {
   const L = TRANSLATIONS[lang];
@@ -172,6 +174,9 @@ export function Header({
               <User className="h-3.5 w-3.5 text-[var(--orange)]" />
             )}
             <span className="hidden max-w-[96px] truncate sm:inline">{accountLabel}</span>
+            {isModerator && (
+              <Shield className="h-3 w-3 shrink-0 text-[var(--orange)]" aria-label="Moderator" />
+            )}
           </button>
         </div>
       </div>

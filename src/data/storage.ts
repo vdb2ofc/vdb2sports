@@ -557,7 +557,7 @@ export function loadUniverse(): UniverseData {
       (!Number.isFinite(localTs) || committedTs > localTs)
     ) {
       const refreshed = buildDefaultUniverse();
-      saveUniverse(refreshed);
+      saveUniverse(refreshed, true);
       return refreshed;
     }
 
@@ -589,11 +589,14 @@ export function loadUniverse(): UniverseData {
   }
 }
 
-export function saveUniverse(data: UniverseData): void {
+export function saveUniverse(data: UniverseData, preserveTimestamp = false): void {
   try {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ ...data, updatedAt: new Date().toISOString() })
+      JSON.stringify({
+        ...data,
+        updatedAt: preserveTimestamp && data.updatedAt ? data.updatedAt : new Date().toISOString(),
+      })
     );
   } catch {
     // Ignore storage quota issues

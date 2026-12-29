@@ -4,13 +4,26 @@ import {
   Cloud,
   CloudDownload,
   CloudUpload,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
   LogOut,
   Mail,
+  RefreshCw,
+  Shield,
   ShieldCheck,
   UserCircle2,
   X,
 } from 'lucide-react';
-import { loadUniverseFromCloud, saveUniverseToCloud } from '../lib/cloudSync';
+import {
+  isEmailModerator,
+  loadPublicWorld,
+  loadUniverseFromCloud,
+  MODERATOR_EMAILS,
+  publishPublicWorld,
+  saveUniverseToCloud,
+} from '../lib/cloudSync';
 import { deduplicateTeams, reconcileGroupsWithFormat } from '../data/storage';
 import { useAuth } from '../lib/AuthContext';
 import type { Lang, UniverseData } from '../types/sports';
@@ -18,16 +31,21 @@ import type { Lang, UniverseData } from '../types/sports';
 interface AccountModalProps {
   lang: Lang;
   universe: UniverseData;
-  onUpdateUniverse: (next: UniverseData) => void;
+  onUpdateUniverse: (next: UniverseData, preserveTimestamp?: boolean) => void;
   onClose: () => void;
 }
 
+const FIREBASE_PROVIDERS_URL =
+  'https://console.firebase.google.com/project/inductive-strategy-7skhn/authentication/providers';
+const FIREBASE_SETTINGS_URL =
+  'https://console.firebase.google.com/project/inductive-strategy-7skhn/authentication/settings';
+
 const LABELS = {
   pt: {
-    titleGuest: 'Conta & Nuvem',
+    titleGuest: 'Conta & Moderador',
     titleUser: 'A minha conta',
     subtitleGuest:
-      'Cria uma conta ou inicia sessão para guardar o teu universo desportivo na nuvem e aceder em qualquer dispositivo.',
+      'Inicia sessão ou cria uma conta para sincronizar dados na nuvem ou publicar atualizações como moderador.',
     tabLogin: 'Entrar',
     tabRegister: 'Criar conta',
     googleBtn: 'Continuar com Google',
@@ -35,42 +53,73 @@ const LABELS = {
     name: 'Nome de perfil',
     email: 'Email',
     password: 'Palavra-passe',
+    confirmPassword: 'Confirmar palavra-passe',
     passwordHint: 'Mínimo 6 caracteres',
     submitLogin: 'Iniciar sessão',
     submitRegister: 'Criar conta',
     forgot: 'Esqueceste-te da palavra-passe?',
     resetSent: 'Enviámos um email para redefinir a tua palavra-passe.',
+    registeredOk: 'Conta criada! Verifica o teu email para ativar todas as permissões.',
+    showPass: 'Mostrar palavra-passe',
+    hidePass: 'Ocultar palavra-passe',
     providerHint:
-      'Nota: o login com Google funciona de imediato. Para ativar Email/Palavra-passe, ativa esse método em Firebase Console → Authentication → Sign-in method.',
-    cloudTitle: 'Sincronização na nuvem',
-    noCloudData: 'Ainda não tens nenhum universo guardado na nuvem.',
+      'Google funciona de imediato. Para entrar com email/palavra-passe, esse método tem de estar ativo no Firebase Console.',
+    openProviders: 'Ativar Email/Password',
+    openDomains: 'Autorizar domínio',
+    modBadge: 'Moderador',
+    modPendingVerify:
+      'Esta conta é elegível para Moderador. Confirma o teu email e clica em "Já verifiquei" para ativar a publicação pública.',
+    publicTitle: 'Publicação no site público',
+    publicDesc:
+      'Publica resultados, equipas e notícias para todos os visitantes em tempo real (sem precisar de atualizar o GitHub).',
+    noPublicData: 'Ainda não há uma versão publicada no site público.',
+    publishBtn: 'Publicar para todos',
+    pullPublicBtn: 'Carregar versão publicada',
+    publishing: 'A publicar...',
+    publishedOk: 'Alterações publicadas para todos os visitantes!',
+    publishedWithSkipped:
+      'Publicado ({n} imagem(ns) >240 KB mantiveram-se no ficheiro do site).',
+    loadedPublicOk: 'Versão pública carregada com sucesso!',
+    cloudTitle: 'Backup privado na nuvem',
+    noCloudData: 'Ainda não tens nenhum backup privado guardado na nuvem.',
     cloudStats: '{c} competições · {t} equipas · {e} edições · {n} notícias',
-    lastSaved: 'Último backup:',
-    saveCloud: 'Guardar na nuvem',
-    loadCloud: 'Carregar da nuvem',
+    lastSaved: 'Última atualização:',
+    saveCloud: 'Guardar backup',
+    loadCloud: 'Carregar backup',
     saving: 'A guardar...',
     loading: 'A carregar...',
-    savedOk: 'Universo guardado na nuvem!',
+    savedOk: 'Backup privado guardado na nuvem!',
     savedWithSkipped: 'Guardado na nuvem ({n} imagem(ns) demasiado grande(s) foram ignoradas).',
-    loadedOk: 'Universo carregado da nuvem com sucesso!',
+    loadedOk: 'Backup privado carregado da nuvem!',
     verifyBanner: 'Email por verificar.',
-    resendVerify: 'Reenviar verificação',
+    emailVerified: 'Email verificado',
+    resendVerify: 'Reenviar',
+    checkVerify: 'Já verifiquei',
     verifySent: 'Email de verificação reenviado!',
+    verifyConfirmed: 'Email verificado com sucesso!',
+    verifyStillPending: 'O email ainda não aparece verificado. Abre o link recebido na caixa de entrada.',
     signOut: 'Terminar sessão',
     errInvalidEmail: 'Introduz um email válido.',
     errWrongPass: 'Email ou palavra-passe incorretos.',
-    errInUse: 'Este email já está associado a uma conta.',
+    errInUse: 'Este email já está associado a uma conta. Tenta iniciar sessão.',
     errWeakPass: 'A palavra-passe deve ter pelo menos 6 caracteres.',
+    errPassMismatch: 'As palavras-passe não coincidem.',
     errNotAllowed:
-      'O registo por Email/Palavra-passe ainda não está ativo neste projeto Firebase. Ativa-o em Firebase Console → Authentication → Sign-in method → Email/Password, ou entra com Google.',
+      'O registo por Email/Palavra-passe ainda não está ativo no Firebase Console. Ativa-o no link abaixo ou usa Google.',
+    errUnauthorizedDomain:
+      'Este domínio ainda não está autorizado no Firebase Auth. Adiciona-o nas definições do Firebase (ex.: vdb2ofc.github.io).',
+    errTooManyRequests: 'Demasiadas tentativas seguidas. Aguarda alguns minutos e tenta novamente.',
+    errNetwork: 'Sem ligação ao servidor. Verifica a tua internet e tenta novamente.',
     errPopupClosed: 'Janela de login fechada antes de concluir.',
+    errPopupBlocked: 'O navegador bloqueou a janela de login. Permite pop-ups para este site.',
+    errDiffCred: 'Este email já existe com outro método de login (ex.: Google). Entra por esse método.',
     errGeneric: 'Não foi possível concluir a operação. Tenta novamente.',
   },
   en: {
-    titleGuest: 'Account & Cloud',
+    titleGuest: 'Account & Moderator',
     titleUser: 'My account',
     subtitleGuest:
-      'Create an account or sign in to back up your sports universe to the cloud and access it from any device.',
+      'Sign in or create an account to back up your universe to the cloud or publish updates as a moderator.',
     tabLogin: 'Sign in',
     tabRegister: 'Create account',
     googleBtn: 'Continue with Google',
@@ -78,42 +127,73 @@ const LABELS = {
     name: 'Display name',
     email: 'Email',
     password: 'Password',
+    confirmPassword: 'Confirm password',
     passwordHint: 'At least 6 characters',
     submitLogin: 'Sign in',
     submitRegister: 'Create account',
     forgot: 'Forgot password?',
     resetSent: 'Password reset email sent.',
+    registeredOk: 'Account created! Verify your email to unlock full permissions.',
+    showPass: 'Show password',
+    hidePass: 'Hide password',
     providerHint:
-      'Note: Google Sign-In works immediately. To enable Email/Password, turn it on in Firebase Console → Authentication → Sign-in method.',
-    cloudTitle: 'Cloud sync',
-    noCloudData: 'You do not have a sports universe saved to the cloud yet.',
+      'Google Sign-In works immediately. Email/Password must be enabled in Firebase Console first.',
+    openProviders: 'Enable Email/Password',
+    openDomains: 'Authorized domains',
+    modBadge: 'Moderator',
+    modPendingVerify:
+      'This email qualifies as Moderator. Confirm your inbox link and click "I verified" to unlock live publishing.',
+    publicTitle: 'Live public site publishing',
+    publicDesc:
+      'Publish results, teams, and news to all visitors immediately without pushing to GitHub.',
+    noPublicData: 'No public version has been published yet.',
+    publishBtn: 'Publish to all',
+    pullPublicBtn: 'Load published',
+    publishing: 'Publishing...',
+    publishedOk: 'Published live for all visitors!',
+    publishedWithSkipped:
+      'Published ({n} image(s) >240 KB stayed in the bundled site file).',
+    loadedPublicOk: 'Published public version loaded!',
+    cloudTitle: 'Private cloud backup',
+    noCloudData: 'You do not have a private cloud backup saved yet.',
     cloudStats: '{c} competitions · {t} teams · {e} editions · {n} articles',
-    lastSaved: 'Last saved:',
-    saveCloud: 'Save to cloud',
-    loadCloud: 'Load from cloud',
+    lastSaved: 'Last updated:',
+    saveCloud: 'Save backup',
+    loadCloud: 'Load backup',
     saving: 'Saving...',
     loading: 'Loading...',
-    savedOk: 'Universe saved to the cloud!',
+    savedOk: 'Private backup saved to the cloud!',
     savedWithSkipped: 'Saved to cloud ({n} oversized image(s) skipped).',
-    loadedOk: 'Universe loaded from cloud!',
+    loadedOk: 'Private backup loaded from cloud!',
     verifyBanner: 'Email not verified yet.',
-    resendVerify: 'Resend verification',
+    emailVerified: 'Email verified',
+    resendVerify: 'Resend',
+    checkVerify: 'I verified',
     verifySent: 'Verification email sent!',
+    verifyConfirmed: 'Email verified successfully!',
+    verifyStillPending: 'Still unverified. Open the link sent to your inbox first.',
     signOut: 'Sign out',
     errInvalidEmail: 'Please enter a valid email address.',
     errWrongPass: 'Incorrect email or password.',
-    errInUse: 'An account with this email already exists.',
+    errInUse: 'An account with this email already exists. Try signing in.',
     errWeakPass: 'Password must be at least 6 characters.',
+    errPassMismatch: 'Passwords do not match.',
     errNotAllowed:
-      'Email/Password auth is not enabled yet in Firebase Console → Authentication → Sign-in method. Enable it there or continue with Google.',
+      'Email/Password auth is not enabled yet in Firebase Console. Enable it via the link below or continue with Google.',
+    errUnauthorizedDomain:
+      'This domain is not authorized in Firebase Auth yet. Add it in Firebase settings (e.g. vdb2ofc.github.io).',
+    errTooManyRequests: 'Too many attempts. Please wait a few minutes and try again.',
+    errNetwork: 'Network error. Check your internet connection and try again.',
     errPopupClosed: 'Sign-in popup was closed before completing.',
+    errPopupBlocked: 'Sign-in popup was blocked by your browser. Allow pop-ups for this site.',
+    errDiffCred: 'This email is already linked to another sign-in method (e.g. Google).',
     errGeneric: 'Could not complete the request. Please try again.',
   },
   es: {
-    titleGuest: 'Cuenta y Nube',
+    titleGuest: 'Cuenta y Moderador',
     titleUser: 'Mi cuenta',
     subtitleGuest:
-      'Crea una cuenta o inicia sesión para guardar tu universo deportivo en la nube y acceder desde cualquier dispositivo.',
+      'Inicia sesión o crea una cuenta para guardar en la nube o publicar actualizaciones como moderador.',
     tabLogin: 'Entrar',
     tabRegister: 'Crear cuenta',
     googleBtn: 'Continuar con Google',
@@ -121,64 +201,106 @@ const LABELS = {
     name: 'Nombre de perfil',
     email: 'Correo electrónico',
     password: 'Contraseña',
+    confirmPassword: 'Confirmar contraseña',
     passwordHint: 'Mínimo 6 caracteres',
     submitLogin: 'Iniciar sesión',
     submitRegister: 'Crear cuenta',
     forgot: '¿Olvidaste tu contraseña?',
     resetSent: 'Te enviamos un correo para restablecer la contraseña.',
+    registeredOk: '¡Cuenta creada! Verifica tu correo para activar todos los permisos.',
+    showPass: 'Mostrar contraseña',
+    hidePass: 'Ocultar contraseña',
     providerHint:
-      'Nota: Google funciona de inmediato. Para Email/Contraseña, actívalo en Firebase Console → Authentication → Sign-in method.',
-    cloudTitle: 'Sincronización en la nube',
-    noCloudData: 'Aún no tienes ningún universo guardado en la nube.',
+      'Google funciona de inmediato. Para usar Email/Contraseña, actívalo primero en Firebase Console.',
+    openProviders: 'Activar Email/Password',
+    openDomains: 'Dominios autorizados',
+    modBadge: 'Moderador',
+    modPendingVerify:
+      'Esta cuenta puede ser Moderador. Confirma tu correo y pulsa "Ya verifiqué" para activar la publicación pública.',
+    publicTitle: 'Publicación en el sitio público',
+    publicDesc:
+      'Publica resultados, equipos y noticias para todos los visitantes al instante sin actualizar GitHub.',
+    noPublicData: 'Aún no hay una versión publicada.',
+    publishBtn: 'Publicar para todos',
+    pullPublicBtn: 'Cargar publicada',
+    publishing: 'Publicando...',
+    publishedOk: '¡Publicado en vivo para todos los visitantes!',
+    publishedWithSkipped:
+      'Publicado ({n} imagen(es) >240 KB siguen en el archivo del sitio).',
+    loadedPublicOk: '¡Versión pública cargada!',
+    cloudTitle: 'Copia privada en la nube',
+    noCloudData: 'Aún no tienes una copia privada en la nube.',
     cloudStats: '{c} competiciones · {t} equipos · {e} ediciones · {n} noticias',
-    lastSaved: 'Último guardado:',
-    saveCloud: 'Guardar en la nube',
-    loadCloud: 'Cargar de la nube',
+    lastSaved: 'Última actualización:',
+    saveCloud: 'Guardar copia',
+    loadCloud: 'Cargar copia',
     saving: 'Guardando...',
     loading: 'Cargando...',
-    savedOk: '¡Universo guardado en la nube!',
+    savedOk: '¡Copia privada guardada!',
     savedWithSkipped: 'Guardado ({n} imagen(es) muy grande(s) omitida(s)).',
-    loadedOk: '¡Universo cargado desde la nube!',
+    loadedOk: '¡Copia privada cargada!',
     verifyBanner: 'Correo pendiente de verificación.',
-    resendVerify: 'Reenviar verificación',
+    emailVerified: 'Correo verificado',
+    resendVerify: 'Reenviar',
+    checkVerify: 'Ya verifiqué',
     verifySent: '¡Correo de verificación enviado!',
+    verifyConfirmed: '¡Correo verificado con éxito!',
+    verifyStillPending: 'Aún no aparece verificado. Abre primero el enlace de tu bandeja de entrada.',
     signOut: 'Cerrar sesión',
     errInvalidEmail: 'Introduce un correo válido.',
     errWrongPass: 'Correo o contraseña incorrectos.',
-    errInUse: 'Este correo ya está registrado.',
+    errInUse: 'Este correo ya está registrado. Intenta iniciar sesión.',
     errWeakPass: 'La contraseña debe tener al menos 6 caracteres.',
+    errPassMismatch: 'Las contraseñas no coinciden.',
     errNotAllowed:
-      'Email/Contraseña no está habilitado todavía en Firebase Console → Authentication → Sign-in method. Actívalo allí o continúa con Google.',
+      'Email/Contraseña no está habilitado en Firebase Console. Actívalo en el enlace de abajo o entra con Google.',
+    errUnauthorizedDomain:
+      'Este dominio no está autorizado en Firebase Auth. Añádelo en la configuración de Firebase.',
+    errTooManyRequests: 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.',
+    errNetwork: 'Error de red. Revisa tu conexión a internet.',
     errPopupClosed: 'La ventana de inicio de sesión se cerró antes de terminar.',
+    errPopupBlocked: 'El navegador bloqueó la ventana de login. Permite pop-ups para este sitio.',
+    errDiffCred: 'Este correo ya está vinculado a otro método de inicio de sesión.',
     errGeneric: 'No se pudo completar la operación. Inténtalo de nuevo.',
   },
 };
 
-function mapAuthError(err: unknown, L: typeof LABELS.pt): string {
+function mapAuthError(err: unknown, L: typeof LABELS.pt): { message: string; code: string } {
   const code = (err as { code?: string })?.code ?? '';
-  if (code === 'auth/invalid-email') return L.errInvalidEmail;
+  if (code === 'auth/invalid-email') return { message: L.errInvalidEmail, code };
   if (
     code === 'auth/wrong-password' ||
     code === 'auth/user-not-found' ||
     code === 'auth/invalid-credential'
   ) {
-    return L.errWrongPass;
+    return { message: L.errWrongPass, code };
   }
-  if (code === 'auth/email-already-in-use') return L.errInUse;
-  if (code === 'auth/weak-password') return L.errWeakPass;
-  if (code === 'auth/operation-not-allowed') return L.errNotAllowed;
+  if (code === 'auth/email-already-in-use') return { message: L.errInUse, code };
+  if (code === 'auth/weak-password') return { message: L.errWeakPass, code };
+  if (code === 'auth/operation-not-allowed') return { message: L.errNotAllowed, code };
+  if (code === 'auth/unauthorized-domain') return { message: L.errUnauthorizedDomain, code };
+  if (code === 'auth/too-many-requests') return { message: L.errTooManyRequests, code };
+  if (code === 'auth/network-request-failed') return { message: L.errNetwork, code };
+  if (code === 'auth/popup-blocked') return { message: L.errPopupBlocked, code };
+  if (code === 'auth/account-exists-with-different-credential') {
+    return { message: L.errDiffCred, code };
+  }
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return L.errPopupClosed;
+    return { message: L.errPopupClosed, code };
   }
-  return L.errGeneric;
+  return { message: L.errGeneric, code };
 }
 
 export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: AccountModalProps) {
   const L = LABELS[lang];
   const {
     user,
+    isModerator,
     cloudMeta,
+    publicMeta,
     setCloudMeta,
+    setPublicMeta,
+    refreshUser,
     signInGoogle,
     signInEmail,
     registerEmail,
@@ -191,19 +313,37 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [cloudBusy, setCloudBusy] = useState<'save' | 'load' | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState<'save' | 'load' | 'publish' | 'pullPublic' | null>(
+    null
+  );
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string>('');
   const [status, setStatus] = useState<string | null>(null);
+
+  const isEligibleModeratorEmail = Boolean(
+    user?.email &&
+      MODERATOR_EMAILS.includes(
+        user.email.trim().toLowerCase() as (typeof MODERATOR_EMAILS)[number]
+      )
+  );
+  const showPendingModNotice =
+    user && !isModerator && !user.emailVerified && isEligibleModeratorEmail && !isEmailModerator(user);
 
   const handleGoogle = async () => {
     setError(null);
+    setErrorCode('');
     setStatus(null);
     setBusy(true);
     try {
       await signInGoogle();
     } catch (err) {
-      setError(mapAuthError(err, L));
+      const mapped = mapAuthError(err, L);
+      setError(mapped.message);
+      setErrorCode(mapped.code);
     } finally {
       setBusy(false);
     }
@@ -212,16 +352,24 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setErrorCode('');
     setStatus(null);
+    if (mode === 'register' && password !== confirmPassword) {
+      setError(L.errPassMismatch);
+      return;
+    }
     setBusy(true);
     try {
       if (mode === 'register') {
         await registerEmail(name, email, password);
+        setStatus(L.registeredOk);
       } else {
         await signInEmail(email, password);
       }
     } catch (err) {
-      setError(mapAuthError(err, L));
+      const mapped = mapAuthError(err, L);
+      setError(mapped.message);
+      setErrorCode(mapped.code);
     } finally {
       setBusy(false);
     }
@@ -233,12 +381,15 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
       return;
     }
     setError(null);
+    setErrorCode('');
     setBusy(true);
     try {
       await resetPassword(email);
       setStatus(L.resetSent);
     } catch (err) {
-      setError(mapAuthError(err, L));
+      const mapped = mapAuthError(err, L);
+      setError(mapped.message);
+      setErrorCode(mapped.code);
     } finally {
       setBusy(false);
     }
@@ -247,6 +398,7 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
   const handleSaveCloud = async () => {
     if (!user) return;
     setError(null);
+    setErrorCode('');
     setStatus(null);
     setCloudBusy('save');
     try {
@@ -267,6 +419,7 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
   const handleLoadCloud = async () => {
     if (!user) return;
     setError(null);
+    setErrorCode('');
     setStatus(null);
     setCloudBusy('load');
     try {
@@ -276,8 +429,53 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
         return;
       }
       const cleaned = reconcileGroupsWithFormat(deduplicateTeams(loaded).data).data;
-      onUpdateUniverse(cleaned);
+      onUpdateUniverse(cleaned, false);
       setStatus(L.loadedOk);
+    } catch {
+      setError(L.errGeneric);
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handlePublishPublic = async () => {
+    if (!user || !isModerator) return;
+    setError(null);
+    setErrorCode('');
+    setStatus(null);
+    setCloudBusy('publish');
+    try {
+      const { skippedLogos, meta } = await publishPublicWorld(user.uid, universe);
+      setPublicMeta(meta);
+      if (meta.updatedAtIso) {
+        onUpdateUniverse({ ...universe, updatedAt: meta.updatedAtIso }, true);
+      }
+      setStatus(
+        skippedLogos > 0
+          ? L.publishedWithSkipped.replace('{n}', String(skippedLogos))
+          : L.publishedOk
+      );
+    } catch {
+      setError(L.errGeneric);
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handleLoadPublic = async () => {
+    setError(null);
+    setErrorCode('');
+    setStatus(null);
+    setCloudBusy('pullPublic');
+    try {
+      const loaded = await loadPublicWorld(universe);
+      if (!loaded) {
+        setStatus(L.noPublicData);
+        return;
+      }
+      const cleaned = reconcileGroupsWithFormat(deduplicateTeams(loaded).data).data;
+      onUpdateUniverse(cleaned, true);
+      setStatus(L.loadedPublicOk);
     } catch {
       setError(L.errGeneric);
     } finally {
@@ -287,23 +485,51 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
 
   const handleResendVerify = async () => {
     setError(null);
+    setStatus(null);
+    setVerifyBusy(true);
     try {
       await resendVerification();
       setStatus(L.verifySent);
     } catch (err) {
-      setError(mapAuthError(err, L));
+      const mapped = mapAuthError(err, L);
+      setError(mapped.message);
+      setErrorCode(mapped.code);
+    } finally {
+      setVerifyBusy(false);
     }
   };
 
-  const formattedDate = cloudMeta?.updatedAtIso
-    ? new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : lang === 'es' ? 'es-ES' : 'pt-PT', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }).format(new Date(cloudMeta.updatedAtIso))
-    : null;
+  const handleCheckVerify = async () => {
+    setError(null);
+    setStatus(null);
+    setVerifyBusy(true);
+    try {
+      const updated = await refreshUser();
+      if (updated?.emailVerified) {
+        setStatus(L.verifyConfirmed);
+      } else {
+        setError(L.verifyStillPending);
+      }
+    } catch {
+      setError(L.errGeneric);
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const formatDate = (iso?: string | null) =>
+    iso
+      ? new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : lang === 'es' ? 'es-ES' : 'pt-PT', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        }).format(new Date(iso))
+      : null;
+
+  const formattedDate = formatDate(cloudMeta?.updatedAtIso);
+  const formattedPublicDate = formatDate(publicMeta?.updatedAtIso);
 
   return (
     <div
@@ -313,7 +539,7 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-xl"
+        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-xl thin-scroll"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-start justify-between gap-3">
@@ -334,10 +560,31 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
         </div>
 
         {error && (
-          <div className="mb-4 rounded-xl border border-[var(--orange)]/40 bg-[var(--tint2)] px-3.5 py-2.5 text-xs font-semibold text-[var(--orange-ink)]">
-            {error}
+          <div className="mb-4 space-y-2 rounded-xl border border-[var(--orange)]/40 bg-[var(--tint2)] px-3.5 py-2.5 text-xs font-semibold text-[var(--orange-ink)]">
+            <p>{error}</p>
+            {(errorCode === 'auth/operation-not-allowed' ||
+              errorCode === 'auth/unauthorized-domain') && (
+              <div className="flex flex-wrap gap-2 pt-0.5">
+                <a
+                  href={
+                    errorCode === 'auth/operation-not-allowed'
+                      ? FIREBASE_PROVIDERS_URL
+                      : FIREBASE_SETTINGS_URL
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--orange)]/40 bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--ink)] hover:border-[var(--orange)]"
+                >
+                  <span>
+                    {errorCode === 'auth/operation-not-allowed' ? L.openProviders : L.openDomains}
+                  </span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            )}
           </div>
         )}
+
         {status && (
           <div className="mb-4 inline-flex w-full items-center gap-2 rounded-xl bg-[var(--ok-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ok)]">
             <Check className="h-4 w-4 shrink-0" />
@@ -346,8 +593,8 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
         )}
 
         {user ? (
-          <div className="space-y-5">
-            <div className="flex items-center gap-3 rounded-2xl bg-[var(--bg)] p-4 border border-[var(--line)]">
+          <div className="space-y-4">
+            <div className="flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
               {user.photoURL ? (
                 <img
                   src={user.photoURL}
@@ -359,29 +606,102 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
                 <UserCircle2 className="h-12 w-12 text-[var(--orange)]" />
               )}
               <div className="min-w-0 flex-1">
-                <div className="truncate font-display text-base font-extrabold text-[var(--ink)]">
-                  {user.displayName || user.email?.split('@')[0]}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="truncate font-display text-base font-extrabold text-[var(--ink)]">
+                    {user.displayName || user.email?.split('@')[0]}
+                  </div>
+                  {isModerator && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-[var(--yellow)] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-[var(--on-accent)]">
+                      <Shield className="h-3 w-3" />
+                      {L.modBadge}
+                    </span>
+                  )}
                 </div>
                 <div className="truncate text-xs text-[var(--muted)]">{user.email}</div>
                 {user.emailVerified ? (
                   <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ok)]">
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    <span>Email verificado</span>
+                    <span>{L.emailVerified}</span>
                   </div>
                 ) : (
-                  <div className="mt-1 flex items-center gap-2 text-[11px]">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
                     <span className="font-semibold text-[var(--orange-ink)]">{L.verifyBanner}</span>
                     <button
                       type="button"
+                      disabled={verifyBusy}
                       onClick={handleResendVerify}
-                      className="font-bold text-[var(--ink)] underline cursor-pointer"
+                      className="font-bold text-[var(--ink)] underline disabled:opacity-50 cursor-pointer"
                     >
                       {L.resendVerify}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={verifyBusy}
+                      onClick={handleCheckVerify}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 font-bold text-[var(--ink)] hover:border-[var(--orange)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>{L.checkVerify}</span>
                     </button>
                   </div>
                 )}
               </div>
             </div>
+
+            {showPendingModNotice && (
+              <div className="rounded-xl border border-[var(--orange)]/35 bg-[var(--tint2)] px-3.5 py-2.5 text-xs font-medium text-[var(--orange-ink)]">
+                {L.modPendingVerify}
+              </div>
+            )}
+
+            {isModerator && (
+              <section className="space-y-3 rounded-2xl border border-[var(--orange)]/40 bg-[var(--bg)] p-4">
+                <div className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
+                  <Globe className="h-4 w-4 text-[var(--orange)]" />
+                  <span>{L.publicTitle}</span>
+                </div>
+                <p className="text-xs leading-relaxed text-[var(--muted)]">{L.publicDesc}</p>
+                {publicMeta ? (
+                  <div className="space-y-1 text-xs text-[var(--muted)] tabular-nums">
+                    <div className="font-semibold text-[var(--ink)]">
+                      {L.cloudStats
+                        .replace('{c}', String(publicMeta.compCount))
+                        .replace('{t}', String(publicMeta.teamCount))
+                        .replace('{e}', String(publicMeta.editionCount))
+                        .replace('{n}', String(publicMeta.newsCount))}
+                    </div>
+                    {formattedPublicDate && (
+                      <div>
+                        {L.lastSaved} {formattedPublicDate}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[var(--muted)]">{L.noPublicData}</p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={cloudBusy !== null}
+                    onClick={handlePublishPublic}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--orange)] px-3 py-2.5 text-xs font-bold text-white hover:brightness-95 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Globe className="h-4 w-4" />
+                    <span>{cloudBusy === 'publish' ? L.publishing : L.publishBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cloudBusy !== null || !publicMeta}
+                    onClick={handleLoadPublic}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] disabled:opacity-50 cursor-pointer"
+                  >
+                    <CloudDownload className="h-4 w-4" />
+                    <span>{cloudBusy === 'pullPublic' ? L.loading : L.pullPublicBtn}</span>
+                  </button>
+                </div>
+              </section>
+            )}
 
             <section className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
               <div className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
@@ -483,6 +803,7 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
                 onClick={() => {
                   setMode('login');
                   setError(null);
+                  setErrorCode('');
                   setStatus(null);
                 }}
                 className={`rounded-lg py-1.5 text-xs font-bold transition-colors cursor-pointer ${
@@ -498,6 +819,7 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
                 onClick={() => {
                   setMode('register');
                   setError(null);
+                  setErrorCode('');
                   setStatus(null);
                 }}
                 className={`rounded-lg py-1.5 text-xs font-bold transition-colors cursor-pointer ${
@@ -518,6 +840,7 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
                     type="text"
                     required
                     maxLength={100}
+                    autoComplete="name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     className="rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
@@ -530,6 +853,7 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
                 <input
                   type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
@@ -549,16 +873,42 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
                     </button>
                   )}
                 </div>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === 'register' ? L.passwordHint : ''}
-                  className="rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
-                />
+                <div className="relative flex items-center">
+                  <input
+                    type={showPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={mode === 'register' ? L.passwordHint : ''}
+                    className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] py-2 pl-3 pr-10 text-sm text-[var(--ink)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((v) => !v)}
+                    aria-label={showPass ? L.hidePass : L.showPass}
+                    className="absolute right-2.5 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </label>
+
+              {mode === 'register' && (
+                <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--muted)]">
+                  <span>{L.confirmPassword}</span>
+                  <input
+                    type={showPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
+                  />
+                </label>
+              )}
 
               <button
                 type="submit"
@@ -570,7 +920,29 @@ export function AccountModal({ lang, universe, onUpdateUniverse, onClose }: Acco
               </button>
             </form>
 
-            <p className="text-[11px] leading-relaxed text-[var(--muted)]">{L.providerHint}</p>
+            <div className="space-y-2 border-t border-[var(--line)] pt-3 text-[11px] leading-relaxed text-[var(--muted)]">
+              <p>{L.providerHint}</p>
+              <div className="flex flex-wrap gap-3">
+                <a
+                  href={FIREBASE_PROVIDERS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold text-[var(--ink)] hover:text-[var(--orange)] hover:underline"
+                >
+                  <span>{L.openProviders}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <a
+                  href={FIREBASE_SETTINGS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold text-[var(--ink)] hover:text-[var(--orange)] hover:underline"
+                >
+                  <span>{L.openDomains}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            </div>
           </div>
         )}
       </div>
