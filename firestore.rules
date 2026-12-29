@@ -455,5 +455,255 @@ service cloud.firestore {
         }
       }
     }
+
+    // === Coach Verification, Directory, Mail & Shared Tactics ===
+    function isApprovedCoach(uid) {
+      return exists(/databases/$(database)/documents/coach_applications/$(uid))
+        && get(/databases/$(database)/documents/coach_applications/$(uid)).data.status == 'approved';
+    }
+
+    function isAssignedCoachForTeam(uid, teamId) {
+      return exists(/databases/$(database)/documents/coach_applications/$(uid))
+        && get(/databases/$(database)/documents/coach_applications/$(uid)).data.status == 'approved'
+        && get(/databases/$(database)/documents/coach_applications/$(uid)).data.assignedTeamId == teamId;
+    }
+
+    function isValidCoachOfferAccept(uid, teamId, offerId) {
+      return offerId is string && isValidId(offerId)
+        && exists(/databases/$(database)/documents/coach_mail/$(offerId))
+        && get(/databases/$(database)/documents/coach_mail/$(offerId)).data.coachUid == uid
+        && get(/databases/$(database)/documents/coach_mail/$(offerId)).data.teamId == teamId
+        && get(/databases/$(database)/documents/coach_mail/$(offerId)).data.decision in ['accepted', 'hired'];
+    }
+
+    function isValidCoachApplication(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'licenseLevel', 'experienceYears',
+          'preferredPhilosophy', 'preferredFormation', 'bio',
+          'documents', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'coachEmail', 'nationality',
+          'licenseLevel', 'experienceYears', 'preferredPhilosophy',
+          'preferredFormation', 'bio', 'documents', 'status',
+          'reviewNote', 'assignedTeamId', 'acceptedOfferId',
+          'wins', 'draws', 'losses', 'titles', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && isValidOptionalString(data, 'email', 200)
+        && isValidOptionalString(data, 'coachEmail', 160)
+        && isValidOptionalString(data, 'nationality', 80)
+        && data.licenseLevel in ['Amador', 'Licença Nacional', 'UEFA B', 'UEFA A', 'UEFA Pro']
+        && data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 60
+        && data.preferredPhilosophy in ['possession', 'gegenpress', 'counter', 'direct', 'wingplay', 'catenaccio', 'balanced']
+        && data.preferredFormation is string && data.preferredFormation.size() >= 1 && data.preferredFormation.size() <= 16
+        && data.bio is string && data.bio.size() <= 1000
+        && data.documents is list && data.documents.size() <= 10
+        && (data.documents.size() == 0 || data.documents[0] is map)
+        && data.status in ['pending', 'approved', 'rejected']
+        && isValidOptionalString(data, 'reviewNote', 500)
+        && isValidOptionalString(data, 'assignedTeamId', 128)
+        && isValidOptionalString(data, 'acceptedOfferId', 128)
+        && isValidOptionalInt(data, 'wins', 0, 5000)
+        && isValidOptionalInt(data, 'draws', 0, 5000)
+        && isValidOptionalInt(data, 'losses', 0, 5000)
+        && isValidOptionalInt(data, 'titles', 0, 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachDirectory(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'coachEmail', 'licenseLevel',
+          'experienceYears', 'status', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'coachEmail', 'licenseLevel',
+          'experienceYears', 'preferredPhilosophy', 'preferredFormation',
+          'assignedTeamId', 'wins', 'draws', 'losses', 'titles',
+          'status', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.coachEmail is string && data.coachEmail.size() >= 3 && data.coachEmail.size() <= 160
+        && data.licenseLevel in ['Amador', 'Licença Nacional', 'UEFA B', 'UEFA A', 'UEFA Pro']
+        && data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 60
+        && isValidOptionalString(data, 'preferredPhilosophy', 40)
+        && isValidOptionalString(data, 'preferredFormation', 16)
+        && isValidOptionalString(data, 'assignedTeamId', 128)
+        && isValidOptionalInt(data, 'wins', 0, 5000)
+        && isValidOptionalInt(data, 'draws', 0, 5000)
+        && isValidOptionalInt(data, 'losses', 0, 5000)
+        && isValidOptionalInt(data, 'titles', 0, 500)
+        && data.status == 'approved'
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachMail(data, mailId) {
+      return data.keys().hasAll([
+          'id', 'coachUid', 'direction', 'category', 'fromAddress',
+          'fromName', 'toAddress', 'toName', 'subject', 'body',
+          'read', 'decision', 'sentByModerator', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'coachUid', 'direction', 'category', 'fromAddress',
+          'fromName', 'toAddress', 'toName', 'teamId', 'subject',
+          'body', 'read', 'decision', 'evaluation', 'sentByModerator',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == mailId && isValidId(data.id)
+        && data.coachUid is string && isValidId(data.coachUid)
+        && data.direction in ['inbox', 'sent']
+        && data.category in ['proposal', 'application', 'reply', 'system']
+        && data.fromAddress is string && data.fromAddress.size() <= 160
+        && data.fromName is string && data.fromName.size() <= 120
+        && data.toAddress is string && data.toAddress.size() <= 160
+        && data.toName is string && data.toName.size() <= 120
+        && isValidOptionalString(data, 'teamId', 128)
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 4000
+        && data.read is bool
+        && data.decision in ['none', 'pending', 'accepted', 'shortlisted', 'rejected', 'hired', 'declined']
+        && (!('evaluation' in data) || data.evaluation is map)
+        && data.sentByModerator is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeamTacticsDoc(data) {
+      return data.keys().hasAll(['teamId', 'tactics', 'updatedByUid', 'updatedByName', 'updatedAt'])
+        && data.keys().hasOnly(['teamId', 'tactics', 'updatedByUid', 'updatedByName', 'updatedAt'])
+        && data.teamId is string && data.teamId.size() >= 1 && data.teamId.size() <= 128
+        && data.tactics is map
+        && data.updatedByUid is string && data.updatedByUid == request.auth.uid && isValidId(data.updatedByUid)
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    // === /coach_applications/{userId} (PII Isolated: Owner + Principal Moderator Only) ===
+    match /coach_applications/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isModerator());
+      allow list: if isModerator();
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidCoachApplication(incoming(), userId)
+        && incoming().status == 'pending'
+        && !('coachEmail' in incoming())
+        && !('assignedTeamId' in incoming())
+        && !('reviewNote' in incoming())
+        && !('wins' in incoming())
+        && !('draws' in incoming())
+        && !('losses' in incoming())
+        && !('titles' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidCoachApplication(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isModerator() ||
+          (
+            isOwner(userId)
+            && existing().status in ['pending', 'rejected']
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'email', 'nationality', 'licenseLevel',
+              'experienceYears', 'preferredPhilosophy', 'preferredFormation',
+              'bio', 'documents', 'status', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId)
+            && existing().status == 'approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'assignedTeamId', 'acceptedOfferId', 'updatedAt'
+            ])
+            && isValidCoachOfferAccept(userId, incoming().assignedTeamId, incoming().acceptedOfferId)
+          )
+        );
+      allow delete: if isValidId(userId) && (isModerator() || isOwner(userId));
+    }
+
+    // === /coach_directory/{userId} (Non-PII Public Listing of Approved Coaches) ===
+    match /coach_directory/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if isSignedIn() && resource.data.status == 'approved';
+      allow create: if isModerator()
+        && isValidId(userId)
+        && isValidCoachDirectory(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidCoachDirectory(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          isModerator() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['assignedTeamId', 'updatedAt'])
+            && exists(/databases/$(database)/documents/coach_applications/$(userId))
+            && get(/databases/$(database)/documents/coach_applications/$(userId)).data.assignedTeamId == incoming().assignedTeamId
+          )
+        );
+      allow delete: if isModerator() && isValidId(userId);
+    }
+
+    // === /coach_mail/{mailId} (Private Coach Inbox & Sent Mail) ===
+    match /coach_mail/{mailId} {
+      allow get: if isValidId(mailId) && (isOwner(existing().coachUid) || isModerator());
+      allow list: if isSignedIn() && (resource.data.coachUid == request.auth.uid || isModerator());
+      allow create: if isSignedIn()
+        && isValidId(mailId)
+        && isValidCoachMail(incoming(), mailId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isModerator() ||
+          (
+            isOwner(incoming().coachUid)
+            && incoming().sentByModerator == false
+            && isApprovedCoach(request.auth.uid)
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(mailId)
+        && isValidCoachMail(incoming(), mailId)
+        && incoming().id == existing().id
+        && incoming().coachUid == existing().coachUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isModerator() ||
+          (
+            isOwner(existing().coachUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'decision', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(mailId) && (isModerator() || isOwner(existing().coachUid));
+    }
+
+    // === /team_tactics/{teamDocId} (Shared Custom Tactics Editable by Assigned Coach or Moderator) ===
+    match /team_tactics/{teamDocId} {
+      allow get: if isValidId(teamDocId);
+      allow list: if resource.data.teamId is string && resource.data.teamId.size() > 0;
+      allow create: if isSignedIn()
+        && isValidId(teamDocId)
+        && isValidTeamTacticsDoc(incoming())
+        && incoming().updatedAt == request.time
+        && (isModerator() || isAssignedCoachForTeam(request.auth.uid, incoming().teamId));
+      allow update: if isSignedIn()
+        && isValidId(teamDocId)
+        && isValidTeamTacticsDoc(incoming())
+        && incoming().teamId == existing().teamId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['tactics', 'updatedByUid', 'updatedByName', 'updatedAt'])
+        && (isModerator() || isAssignedCoachForTeam(request.auth.uid, incoming().teamId));
+      allow delete: if isModerator() && isValidId(teamDocId);
+    }
   }
 }

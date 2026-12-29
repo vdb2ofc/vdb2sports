@@ -2073,11 +2073,18 @@ function tickPhysics(state: MatchSimState, dt: number) {
     ) {
       const oppTac = getTeamTactics(state, nearestOpp.side);
       const oppSt = getStyleParams(oppTac.style);
-      const pressMul = pressingFactor(oppTac.pressing);
+      const pressMul =
+        typeof oppTac.pressingValue === 'number'
+          ? 0.65 + (oppTac.pressingValue / 100) * 0.7
+          : pressingFactor(oppTac.pressing);
+      const aggrMul =
+        typeof oppTac.aggressiveness === 'number'
+          ? 0.55 + (oppTac.aggressiveness / 100) * 0.95
+          : 1.0;
 
       if (Math.random() < 0.44 * pressMul * dt) {
         state.globalTackleCooldown = 2.1;
-        if (Math.random() < oppSt.foulRate * pressMul) {
+        if (Math.random() < oppSt.foulRate * pressMul * aggrMul) {
           state.stats[nearestOpp.side].fouls++;
           nearestOpp.fouls++;
           nearestOpp.decisionCooldown = 1.2;
@@ -2191,6 +2198,15 @@ function tickPhysics(state: MatchSimState, dt: number) {
         return;
       }
 
+      const teamShotMul =
+        typeof tac.shotFrequency === 'number'
+          ? 0.55 + (tac.shotFrequency / 100) * 0.9
+          : 1.0;
+      const slotInst = tac.lineup[owner.slotIndex]?.instructions;
+      const playerShotMul = slotInst
+        ? 0.65 + (slotInst.shootingFrequency / 100) * 0.75
+        : 1.0;
+
       const evalRes = evaluateCarrierDecision({
         carrier: owner,
         allPlayers: state.players,
@@ -2201,7 +2217,10 @@ function tickPhysics(state: MatchSimState, dt: number) {
         oneTwoPartnerId: state.oneTwoPartnerId,
         finalThirdPasses: state.finalThirdPasses[owner.side],
         shotOnCooldown: state.globalShotCooldown > 0,
-        tuning: state.tuning,
+        tuning: {
+          ...state.tuning,
+          shotFrequency: state.tuning.shotFrequency * teamShotMul * playerShotMul,
+        },
       });
 
       recordDecision(

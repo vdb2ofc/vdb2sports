@@ -35,6 +35,8 @@ import type {
   Team,
   UniverseData,
 } from '../types/sports';
+import { ClubPhilosophyEditor } from '../components/ClubPhilosophyEditor';
+import { CoachAdminPanel } from '../components/CoachAdminPanel';
 import { CompInlineTag, CompLogo, TeamBadge } from '../components/Badges';
 import { CompetitionFormatEditor } from '../components/CompetitionFormatEditor';
 import { LogoUploader } from '../components/LogoUploader';
@@ -42,7 +44,7 @@ import { MatchCard } from '../components/MatchCard';
 import { MatchEditorModal } from '../components/MatchEditorModal';
 import { TableEditorPanel } from '../components/TableEditorPanel';
 
-export type ManagerSubTab = 'matches' | 'tables' | 'teams' | 'news' | 'github';
+export type ManagerSubTab = 'matches' | 'tables' | 'teams' | 'coaches' | 'news' | 'github';
 
 const EXTRA_LABELS = {
   pt: {
@@ -762,6 +764,7 @@ export function DataManagerView({
     { key: 'matches', label: M.subTabs.matches },
     { key: 'tables', label: X.tablesTab },
     { key: 'teams', label: M.subTabs.teams },
+    { key: 'coaches', label: lang === 'en' ? 'Coaches' : lang === 'es' ? 'Entrenadores' : 'Treinadores' },
     { key: 'news', label: M.subTabs.news },
     { key: 'github', label: M.subTabs.github },
   ];
@@ -1193,6 +1196,13 @@ export function DataManagerView({
                 />
               </label>
 
+              <ClubPhilosophyEditor
+                team={editingTeam}
+                lang={lang}
+                value={editingTeam.philosophy}
+                onChange={(philosophy) => setEditingTeam({ ...editingTeam, philosophy })}
+              />
+
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   {universe.teams.some((t) => t.id === editingTeam.id) && (
@@ -1293,6 +1303,10 @@ export function DataManagerView({
       )}
 
       {/* SUBTAB: NEWS */}
+      {subTab === 'coaches' && (
+        <CoachAdminPanel lang={lang} teams={universe.teams} onNotify={notify} />
+      )}
+
       {subTab === 'news' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.15fr]">

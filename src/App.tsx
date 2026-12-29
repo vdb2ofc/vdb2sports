@@ -16,7 +16,10 @@ import {
 import { TRANSLATIONS } from './i18n/translations';
 import { useAuth } from './lib/AuthContext';
 import { loadPublicWorld, PRINCIPAL_MODERATOR_EMAIL } from './lib/cloudSync';
-import type { Lang, Theme, UniverseData } from './types/sports';
+import { fetchAllTeamTacticsOverrides } from './lib/coachSync';
+import type { Lang, TeamTactics, Theme, UniverseData } from './types/sports';
+import { CoachMailView } from './views/CoachMailView';
+import { CoachTacticsView } from './views/CoachTacticsView';
 import { CompetitionDetailView } from './views/CompetitionDetailView';
 import { CompetitionsView } from './views/CompetitionsView';
 import { DataManagerView, type ManagerSubTab } from './views/DataManagerView';
@@ -79,13 +82,14 @@ const RESTRICTED_COPY = {
 };
 
 export default function App() {
-  const { user, userProfile, isModerator } = useAuth();
+  const { user, userProfile, isModerator, isApprovedCoach } = useAuth();
   const [universe, setUniverse] = useState<UniverseData>(() => loadUniverse());
   const [lang, setLang] = useState<Lang>(() => getInitialLang());
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
   const [view, setView] = useState<string>(() => getHashView());
   const [accountOpen, setAccountOpen] = useState(false);
   const publicSyncRanRef = useRef(false);
+  const tacticsOverridesRef = useRef<Record<string, TeamTactics>>({});
 
   const [managerTarget, setManagerTarget] = useState<{
     subTab: ManagerSubTab;
@@ -130,6 +134,22 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  const applyTacticsOverrides = (
+    data: UniverseData,
+    overrides: Record<string, TeamTactics>
+  ): UniverseData => {
+    const keys = Object.keys(overrides);
+    if (keys.length === 0) return data;
+    let changed = false;
+    const teams = data.teams.map((t) => {
+      const ov = overrides[t.id];
+      if (!ov) return t;
+      changed = true;
+      return { ...t, tactics: ov };
+    });
+    return changed ? { ...data, teams } : data;
+  };
+
   useEffect(() => {
     if (publicSyncRanRef.current) return;
     publicSyncRanRef.current = true;
@@ -142,13 +162,29 @@ export default function App() {
         const localTs = baseline.updatedAt ? Date.parse(baseline.updatedAt) : NaN;
         if (Number.isFinite(pubTs) && (!Number.isFinite(localTs) || pubTs > localTs)) {
           const cleaned = reconcileGroupsWithFormat(deduplicateTeams(pub).data).data;
-          setUniverse(cleaned);
-          saveUniverse(cleaned, true);
+          const merged = applyTacticsOverrides(cleaned, tacticsOverridesRef.current);
+          setUniverse(merged);
+          saveUniverse(merged, true);
         }
       })
       .catch(() => {
         // Ignore public sync failures when offline or before first publish
       });
+
+    fetchAllTeamTacticsOverrides()
+      .then((overrides) => {
+        if (!active || Object.keys(overrides).length === 0) return;
+        tacticsOverridesRef.current = overrides;
+        setUniverse((prev) => {
+          const merged = applyTacticsOverrides(prev, overrides);
+          if (merged !== prev) saveUniverse(merged, true);
+          return merged;
+        });
+      })
+      .catch(() => {
+        // Ignore if offline or before first tactics save
+      });
+
     return () => {
       active = false;
     };
@@ -200,13 +236,17 @@ export default function App() {
       ? 'direto'
       : view === 'noticias'
         ? 'noticias'
-        : view === 'gerir'
-          ? 'gerir'
-          : view === 'clubes' || Boolean(currentTeam)
-            ? 'clubes'
-            : view === 'competicoes' || currentComp
-              ? 'competicoes'
-              : 'inicio';
+        : view === 'treinador'
+          ? 'treinador'
+          : view === 'taticas'
+            ? 'taticas'
+            : view === 'gerir'
+              ? 'gerir'
+              : view === 'clubes' || Boolean(currentTeam)
+                ? 'clubes'
+                : view === 'competicoes' || currentComp
+                  ? 'competicoes'
+                  : 'inicio';
 
   const L = TRANSLATIONS[lang];
   const R = RESTRICTED_COPY[lang];
@@ -224,6 +264,7 @@ export default function App() {
         user={user}
         userProfile={userProfile}
         isModerator={isModerator}
+        isApprovedCoach={isApprovedCoach}
         onOpenAccount={() => setAccountOpen(true)}
       />
 
@@ -232,7 +273,32 @@ export default function App() {
           <ProfileView
             lang={lang}
             mode="self"
+            teams={universe.teams}
             onBack={() => navigate('inicio')}
+            onRequireAuth={() => setAccountOpen(true)}
+            onOpenCoachMail={() => navigate('treinador')}
+            onOpenCoachTactics={() => navigate('taticas')}
+          />
+        ) : view === 'treinador' ? (
+          <CoachMailView
+            universe={universe}
+            lang={lang}
+            onBackToProfile={() => navigate('perfil')}
+            onOpenTactics={() => navigate('taticas')}
+            onRequireAuth={() => setAccountOpen(true)}
+          />
+        ) : view === 'taticas' ? (
+          <CoachTacticsView
+            universe={universe}
+            lang={lang}
+            onUpdateUniverse={(next) => {
+              next.teams.forEach((t) => {
+                if (t.tactics) tacticsOverridesRef.current[t.id] = t.tactics;
+              });
+              handleUpdateUniverse(next);
+            }}
+            onOpenMail={() => navigate('treinador')}
+            onBackToProfile={() => navigate('perfil')}
             onRequireAuth={() => setAccountOpen(true)}
           />
         ) : view === 'moderador' ? (

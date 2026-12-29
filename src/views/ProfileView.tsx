@@ -16,12 +16,14 @@ import {
   Trash2,
   UserCircle2,
 } from 'lucide-react';
+import { CoachApplicationCard } from '../components/CoachApplicationCard';
 import { LogoUploader } from '../components/LogoUploader';
 import { useAuth } from '../lib/AuthContext';
 import { fetchPublicProfile } from '../lib/cloudSync';
 import type {
   Lang,
   ProfileSocialLink,
+  Team,
   UserProfileData,
   WorkHistoryItem,
 } from '../types/sports';
@@ -29,8 +31,11 @@ import type {
 interface ProfileViewProps {
   lang: Lang;
   mode: 'self' | 'moderator';
+  teams?: Team[];
   onBack: () => void;
   onRequireAuth: () => void;
+  onOpenCoachMail?: () => void;
+  onOpenCoachTactics?: () => void;
 }
 
 const LABELS = {
@@ -203,7 +208,15 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export function ProfileView({ lang, mode, onBack, onRequireAuth }: ProfileViewProps) {
+export function ProfileView({
+  lang,
+  mode,
+  teams = [],
+  onBack,
+  onRequireAuth,
+  onOpenCoachMail,
+  onOpenCoachTactics,
+}: ProfileViewProps) {
   const L = LABELS[lang];
   const { user, userProfile, isModerator, publicMeta, saveProfile } = useAuth();
 
@@ -907,6 +920,15 @@ export function ProfileView({ lang, mode, onBack, onRequireAuth }: ProfileViewPr
             )}
           </section>
         </div>
+      )}
+
+      {mode === 'self' && user && (
+        <CoachApplicationCard
+          lang={lang}
+          teams={teams}
+          onOpenCoachMail={onOpenCoachMail ?? (() => {})}
+          onOpenCoachTactics={onOpenCoachTactics ?? (() => {})}
+        />
       )}
     </div>
   );

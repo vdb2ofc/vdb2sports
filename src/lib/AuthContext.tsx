@@ -11,7 +11,8 @@ import {
   type User,
 } from 'firebase/auth';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { UserProfileData } from '../types/sports';
+import type { CoachApplication, UserProfileData } from '../types/sports';
+import { fetchMyCoachApplication } from './coachSync';
 import {
   checkIsModerator,
   ensureUserProfile,
@@ -32,6 +33,9 @@ interface AuthContextValue {
   userProfile: UserProfileData | null;
   authReady: boolean;
   isModerator: boolean;
+  coachApp: CoachApplication | null;
+  isApprovedCoach: boolean;
+  refreshCoachApp: () => Promise<CoachApplication | null>;
   cloudMeta: CloudWorldMeta | null;
   publicMeta: PublicWorldMeta | null;
   followedTeamIds: string[];
@@ -61,6 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [userRev, setUserRev] = useState(0);
   const [authReady, setAuthReady] = useState(false);
   const [isModerator, setIsModerator] = useState(false);
+  const [coachApp, setCoachApp] = useState<CoachApplication | null>(null);
   const [cloudMeta, setCloudMeta] = useState<CloudWorldMeta | null>(null);
   const [publicMeta, setPublicMeta] = useState<PublicWorldMeta | null>(null);
   const [followedTeamIds, setFollowedTeamIds] = useState<string[]>([]);
@@ -70,23 +75,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
-        const [metaResult, followsResult, modResult, pubResult, profResult] =
+        const [metaResult, followsResult, modResult, pubResult, profResult, coachResult] =
           await Promise.allSettled([
             fetchCloudWorldMeta(nextUser.uid),
             fetchUserFollows(nextUser.uid),
             checkIsModerator(nextUser),
             fetchPublicWorldMeta(),
             fetchPublicProfile(nextUser.uid),
+            fetchMyCoachApplication(nextUser.uid),
           ]);
         setCloudMeta(metaResult.status === 'fulfilled' ? metaResult.value : null);
         setFollowedTeamIds(followsResult.status === 'fulfilled' ? followsResult.value : []);
         setIsModerator(modResult.status === 'fulfilled' ? modResult.value : false);
         setPublicMeta(pubResult.status === 'fulfilled' ? pubResult.value : null);
         setUserProfile(profResult.status === 'fulfilled' ? profResult.value : null);
+        setCoachApp(coachResult.status === 'fulfilled' ? coachResult.value : null);
       } else {
         setCloudMeta(null);
         setFollowedTeamIds([]);
         setIsModerator(false);
+        setCoachApp(null);
         setUserProfile(null);
         fetchPublicWorldMeta()
           .then((meta) => setPublicMeta(meta))
@@ -122,6 +130,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const prof = await fetchPublicProfile(auth.currentUser.uid);
     setUserProfile(prof);
     return prof;
+  };
+
+  const refreshCoachApp = async (): Promise<CoachApplication | null> => {
+    if (!auth.currentUser) return null;
+    const app = await fetchMyCoachApplication(auth.currentUser.uid);
+    setCoachApp(app);
+    return app;
   };
 
   const saveProfile = async (
@@ -269,11 +284,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCloudMeta(null);
     setFollowedTeamIds([]);
     setIsModerator(false);
+    setCoachApp(null);
     setUserProfile(null);
     setUserRev((n) => n + 1);
   };
 
   void userRev;
+
+  const isApprovedCoach = coachApp?.status === 'approved';
 
   return (
     <AuthContext.Provider
@@ -282,6 +300,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         userProfile,
         authReady,
         isModerator,
+        coachApp,
+        isApprovedCoach,
+        refreshCoachApp,
         cloudMeta,
         publicMeta,
         followedTeamIds,

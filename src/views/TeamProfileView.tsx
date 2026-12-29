@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
+  Compass,
   Heart,
   MapPin,
   Pencil,
@@ -17,6 +18,10 @@ import { textOn } from '../data/engine';
 import { computeTeamCareerStats } from '../data/teamStats';
 import { TRANSLATIONS } from '../i18n/translations';
 import { useAuth } from '../lib/AuthContext';
+import {
+  getEffectiveClubPhilosophy,
+  PHILOSOPHY_LABELS,
+} from '../simulation/clubPhilosophy';
 import type { HonourItem, Lang, SquadMember, Team, UniverseData } from '../types/sports';
 import { TeamBadge } from '../components/Badges';
 import { LogoUploader } from '../components/LogoUploader';
@@ -265,6 +270,8 @@ export function TeamProfileView({
   const leagueComp = universe.competitions.find((c) => c.id === team.lg);
   const originLabel =
     team.lg === 'nations' ? C.nation : leagueComp?.name ?? C.club;
+  const philosophy = useMemo(() => getEffectiveClubPhilosophy(team), [team]);
+  const PL = PHILOSOPHY_LABELS[lang];
 
   const totalTrophies = stats.autoTrophies.length + (team.honours?.length ?? 0);
 
@@ -631,72 +638,150 @@ export function TeamProfileView({
               )}
             </div>
 
-            {/* Stadium Card */}
-            <section className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] self-start">
-              {team.stadiumImageUrl && (
-                <div className="h-44 w-full overflow-hidden border-b border-[var(--line)] bg-[var(--surface-alt)]">
-                  <img
-                    src={team.stadiumImageUrl}
-                    alt={team.stadium ?? team.name}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-              )}
-              <div className="p-5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="inline-flex items-center gap-2 font-display text-lg font-extrabold text-[var(--ink)]">
-                    <MapPin className="h-4 w-4 text-[var(--orange)]" />
-                    <span>{C.stadium}</span>
-                  </h2>
-                  {onUpdateUniverse && (
-                    <button
-                      type="button"
-                      onClick={openEdit}
-                      className="text-xs font-bold text-[var(--orange-ink)] hover:underline cursor-pointer"
-                    >
-                      {C.editProfile}
-                    </button>
+            {/* Right column: Stadium & Club Philosophy */}
+            <div className="space-y-4 self-start">
+              <section className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)]">
+                {team.stadiumImageUrl && (
+                  <div className="h-44 w-full overflow-hidden border-b border-[var(--line)] bg-[var(--surface-alt)]">
+                    <img
+                      src={team.stadiumImageUrl}
+                      alt={team.stadium ?? team.name}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
+                <div className="p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="inline-flex items-center gap-2 font-display text-lg font-extrabold text-[var(--ink)]">
+                      <MapPin className="h-4 w-4 text-[var(--orange)]" />
+                      <span>{C.stadium}</span>
+                    </h2>
+                    {onUpdateUniverse && (
+                      <button
+                        type="button"
+                        onClick={openEdit}
+                        className="text-xs font-bold text-[var(--orange-ink)] hover:underline cursor-pointer"
+                      >
+                        {C.editProfile}
+                      </button>
+                    )}
+                  </div>
+
+                  {team.stadium ? (
+                    <div className="space-y-2 text-sm">
+                      <div className="font-display text-xl font-bold text-[var(--ink)]">
+                        {team.stadium}
+                      </div>
+                      <dl className="grid grid-cols-2 gap-3 border-t border-dashed border-[var(--line)] pt-3 text-xs">
+                        {(team.stadiumCity || team.city) && (
+                          <div>
+                            <dt className="text-[var(--muted)]">{C.city}</dt>
+                            <dd className="mt-0.5 font-semibold text-[var(--ink)]">
+                              {team.stadiumCity || team.city}
+                            </dd>
+                          </div>
+                        )}
+                        {team.stadiumCapacity && (
+                          <div>
+                            <dt className="text-[var(--muted)]">{C.capacity}</dt>
+                            <dd className="mt-0.5 font-mono-num font-semibold text-[var(--ink)]">
+                              {team.stadiumCapacity.toLocaleString('pt-PT')}
+                            </dd>
+                          </div>
+                        )}
+                        {team.stadiumSurface && (
+                          <div>
+                            <dt className="text-[var(--muted)]">{C.surface}</dt>
+                            <dd className="mt-0.5 font-semibold text-[var(--ink)]">
+                              {team.stadiumSurface}
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-[var(--muted)]">{C.noStadium}</p>
                   )}
                 </div>
+              </section>
 
-                {team.stadium ? (
-                  <div className="space-y-2 text-sm">
-                    <div className="font-display text-xl font-bold text-[var(--ink)]">
-                      {team.stadium}
-                    </div>
-                    <dl className="grid grid-cols-2 gap-3 border-t border-dashed border-[var(--line)] pt-3 text-xs">
-                      {(team.stadiumCity || team.city) && (
-                        <div>
-                          <dt className="text-[var(--muted)]">{C.city}</dt>
-                          <dd className="mt-0.5 font-semibold text-[var(--ink)]">
-                            {team.stadiumCity || team.city}
-                          </dd>
-                        </div>
-                      )}
-                      {team.stadiumCapacity && (
-                        <div>
-                          <dt className="text-[var(--muted)]">{C.capacity}</dt>
-                          <dd className="mt-0.5 font-mono-num font-semibold text-[var(--ink)]">
-                            {team.stadiumCapacity.toLocaleString('pt-PT')}
-                          </dd>
-                        </div>
-                      )}
-                      {team.stadiumSurface && (
-                        <div>
-                          <dt className="text-[var(--muted)]">{C.surface}</dt>
-                          <dd className="mt-0.5 font-semibold text-[var(--ink)]">
-                            {team.stadiumSurface}
-                          </dd>
-                        </div>
-                      )}
-                    </dl>
-                  </div>
-                ) : (
-                  <p className="text-sm text-[var(--muted)]">{C.noStadium}</p>
+              <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-3">
+                <h2 className="inline-flex items-center gap-2 font-display text-lg font-extrabold text-[var(--ink)]">
+                  <Compass className="h-4 w-4 text-[var(--orange)]" />
+                  <span>
+                    {lang === 'en'
+                      ? 'Playing Philosophy'
+                      : lang === 'es'
+                        ? 'Filosofía de Juego'
+                        : 'Filosofia de Jogo'}
+                  </span>
+                </h2>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                  <span className="rounded-lg bg-[var(--tint2)] px-2.5 py-1 text-[var(--orange-ink)]">
+                    {PL[philosophy.style].label}
+                  </span>
+                  <span className="rounded-lg bg-[var(--tint)] px-2.5 py-1 font-mono-num text-[var(--ink)]">
+                    {philosophy.preferredFormation}
+                  </span>
+                </div>
+                {philosophy.manifesto && (
+                  <p className="text-xs leading-relaxed text-[var(--muted)]">
+                    {philosophy.manifesto}
+                  </p>
                 )}
-              </div>
-            </section>
+                <dl className="grid grid-cols-2 gap-3 border-t border-dashed border-[var(--line)] pt-3 text-xs">
+                  <div>
+                    <dt className="text-[var(--muted)]">
+                      {lang === 'en' ? 'Min. license' : lang === 'es' ? 'Licencia mín.' : 'Licença mín.'}
+                    </dt>
+                    <dd className="mt-0.5 font-semibold text-[var(--ink)]">
+                      {philosophy.minLicense}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[var(--muted)]">
+                      {lang === 'en' ? 'Mentality' : lang === 'es' ? 'Mentalidad' : 'Mentalidade'}
+                    </dt>
+                    <dd className="mt-0.5 font-semibold text-[var(--ink)]">
+                      {philosophy.preferredMentality === 'attacking'
+                        ? lang === 'en'
+                          ? 'Attacking'
+                          : lang === 'es'
+                            ? 'Ofensiva'
+                            : 'Ofensiva'
+                        : philosophy.preferredMentality === 'defensive'
+                          ? lang === 'en'
+                            ? 'Defensive'
+                            : lang === 'es'
+                              ? 'Defensiva'
+                              : 'Defensiva'
+                          : lang === 'en'
+                            ? 'Balanced'
+                            : lang === 'es'
+                              ? 'Equilibrada'
+                              : 'Equilibrada'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[var(--muted)]">
+                      {lang === 'en' ? 'Prestige' : lang === 'es' ? 'Prestigio' : 'Prestígio'}
+                    </dt>
+                    <dd className="mt-0.5 font-mono-num font-semibold text-[var(--ink)]">
+                      {philosophy.prestige}/100
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[var(--muted)]">
+                      {lang === 'en' ? 'Patience' : lang === 'es' ? 'Paciencia' : 'Paciência'}
+                    </dt>
+                    <dd className="mt-0.5 font-mono-num font-semibold text-[var(--ink)]">
+                      {philosophy.patience}/100
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+            </div>
           </div>
         </div>
       )}

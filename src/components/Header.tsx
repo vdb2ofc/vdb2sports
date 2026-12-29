@@ -3,7 +3,15 @@ import { Moon, Shield, Sun, User } from 'lucide-react';
 import { TRANSLATIONS } from '../i18n/translations';
 import type { Lang, SiteBranding, Theme } from '../types/sports';
 
-export type NavSection = 'inicio' | 'direto' | 'competicoes' | 'clubes' | 'noticias' | 'gerir';
+export type NavSection =
+  | 'inicio'
+  | 'direto'
+  | 'competicoes'
+  | 'clubes'
+  | 'noticias'
+  | 'treinador'
+  | 'taticas'
+  | 'gerir';
 
 interface HeaderUser {
   displayName?: string | null;
@@ -27,6 +35,7 @@ interface HeaderProps {
   user?: HeaderUser | null;
   userProfile?: HeaderProfile | null;
   isModerator?: boolean;
+  isApprovedCoach?: boolean;
   onOpenAccount: () => void;
 }
 
@@ -41,6 +50,7 @@ export function Header({
   user,
   userProfile,
   isModerator,
+  isApprovedCoach,
   onOpenAccount,
 }: HeaderProps) {
   const L = TRANSLATIONS[lang];
@@ -56,6 +66,18 @@ export function Header({
     { key: 'competicoes', label: L.nav.competicoes },
     { key: 'clubes', label: L.nav.clubes },
     { key: 'noticias', label: L.nav.noticias },
+    ...(isApprovedCoach || isModerator
+      ? [
+          {
+            key: 'treinador' as NavSection,
+            label: lang === 'en' ? 'Coach Mail' : lang === 'es' ? 'Correo' : 'Email',
+          },
+          {
+            key: 'taticas' as NavSection,
+            label: lang === 'en' ? 'Tactics' : lang === 'es' ? 'Tácticas' : 'Táticas',
+          },
+        ]
+      : []),
     ...(isModerator ? [{ key: 'gerir' as NavSection, label: L.nav.gerir }] : []),
   ];
 

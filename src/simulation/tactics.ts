@@ -1,11 +1,22 @@
 import type {
+  AttackFocus,
+  AttackTransition,
+  BuildupPlay,
+  CreativeFreedom,
   DefensiveLine,
+  DefenseTransition,
   FormationId,
   Lang,
   LineupSlot,
+  MarkingSystem,
   Mentality,
+  PassingStyle,
+  PlayerInstruction,
+  PlayerPoint,
   PlayStyle,
   PressingLevel,
+  TacticalPhaseKey,
+  TacticalPhasePositions,
   Team,
   TeamTactics,
   TempoLevel,
@@ -254,6 +265,183 @@ function buildFallbackNames(team: Team): string[] {
   return out;
 }
 
+export function defaultPlayerInstruction(role: 'GR' | 'DEF' | 'MED' | 'AV'): PlayerInstruction {
+  if (role === 'GR') {
+    return {
+      duty: 'defend',
+      passingRisk: 'safe',
+      dribbleTendency: 10,
+      shootingFrequency: 0,
+      pressingIntensity: 20,
+      roaming: false,
+      tightMarking: false,
+      forwardRuns: false,
+      stayBack: true,
+    };
+  }
+  if (role === 'DEF') {
+    return {
+      duty: 'defend',
+      passingRisk: 'safe',
+      dribbleTendency: 25,
+      shootingFrequency: 20,
+      pressingIntensity: 55,
+      roaming: false,
+      tightMarking: true,
+      forwardRuns: false,
+      stayBack: true,
+    };
+  }
+  if (role === 'MED') {
+    return {
+      duty: 'support',
+      passingRisk: 'normal',
+      dribbleTendency: 50,
+      shootingFrequency: 45,
+      pressingIntensity: 62,
+      roaming: false,
+      tightMarking: false,
+      forwardRuns: false,
+      stayBack: false,
+    };
+  }
+  return {
+    duty: 'attack',
+    passingRisk: 'risky',
+    dribbleTendency: 70,
+    shootingFrequency: 78,
+    pressingIntensity: 55,
+    roaming: true,
+    tightMarking: false,
+    forwardRuns: true,
+    stayBack: false,
+  };
+}
+
+function clamp01(v: number): number {
+  return Math.max(0.05, Math.min(0.95, Number(v.toFixed(3))));
+}
+
+/** Generates smart standardized positions for any tactical phase from a base lineup. */
+export function buildDefaultPhasePositions(lineup: LineupSlot[]): Required<TacticalPhasePositions> {
+  const attack: PlayerPoint[] = lineup.map((s) => {
+    if (s.role === 'GR') return { x: 0.08, y: 0.5 };
+    if (s.role === 'DEF') return { x: clamp01(s.x + 0.14), y: clamp01(0.5 + (s.y - 0.5) * 1.12) };
+    if (s.role === 'MED') return { x: clamp01(s.x + 0.16), y: clamp01(0.5 + (s.y - 0.5) * 1.16) };
+    return { x: clamp01(Math.min(0.88, s.x + 0.12)), y: clamp01(0.5 + (s.y - 0.5) * 0.92) };
+  });
+
+  const defense: PlayerPoint[] = lineup.map((s) => {
+    if (s.role === 'GR') return { x: 0.055, y: 0.5 };
+    if (s.role === 'DEF') return { x: clamp01(s.x - 0.06), y: clamp01(0.5 + (s.y - 0.5) * 0.78) };
+    if (s.role === 'MED') return { x: clamp01(s.x - 0.12), y: clamp01(0.5 + (s.y - 0.5) * 0.8) };
+    return { x: clamp01(s.x - 0.22), y: clamp01(0.5 + (s.y - 0.5) * 0.72) };
+  });
+
+  const kickoff: PlayerPoint[] = lineup.map((s, idx) => {
+    if (s.role === 'GR') return { x: 0.065, y: 0.5 };
+    if (idx === 6) return { x: 0.485, y: 0.5 };
+    return { x: clamp01(Math.min(0.46, s.x)), y: clamp01(s.y) };
+  });
+
+  const corner_att: PlayerPoint[] = lineup.map((s, idx) => {
+    if (s.role === 'GR') return { x: 0.09, y: 0.5 };
+    if (idx === 1) return { x: 0.44, y: 0.36 };
+    if (idx === 2) return { x: 0.44, y: 0.64 };
+    if (idx === 3) return { x: 0.955, y: 0.09 }; // corner taker
+    if (idx === 4) return { x: 0.78, y: 0.5 }; // edge of box
+    if (idx === 5) return { x: 0.86, y: 0.38 }; // near post
+    return { x: 0.88, y: 0.58 }; // far post
+  });
+
+  const corner_def: PlayerPoint[] = lineup.map((s, idx) => {
+    if (s.role === 'GR') return { x: 0.055, y: 0.5 };
+    if (idx === 1) return { x: 0.1, y: 0.42 };
+    if (idx === 2) return { x: 0.1, y: 0.58 };
+    if (idx === 3) return { x: 0.15, y: 0.28 };
+    if (idx === 4) return { x: 0.16, y: 0.5 };
+    if (idx === 5) return { x: 0.15, y: 0.72 };
+    return { x: 0.42, y: 0.5 }; // counter outlet
+  });
+
+  return { attack, defense, kickoff, corner_att, corner_def };
+}
+
+export function getPhasePoints(tactics: TeamTactics, phase: TacticalPhaseKey): PlayerPoint[] {
+  if (phase === 'base') {
+    return tactics.lineup.map((s) => ({ x: s.x, y: s.y }));
+  }
+  const saved = tactics.phasePositions?.[phase];
+  if (saved && saved.length === tactics.lineup.length) {
+    return saved.map((p) => ({ x: p.x, y: p.y }));
+  }
+  return buildDefaultPhasePositions(tactics.lineup)[phase];
+}
+
+export const TACTICAL_PHASE_LABELS: Record<Lang, Record<TacticalPhaseKey, string>> = {
+  pt: {
+    base: 'Base',
+    attack: 'Ataque',
+    defense: 'Defesa',
+    kickoff: 'Pontapé de Saída',
+    corner_att: 'Canto Ofensivo',
+    corner_def: 'Canto Defensivo',
+  },
+  en: {
+    base: 'Base',
+    attack: 'Attack',
+    defense: 'Defense',
+    kickoff: 'Kickoff',
+    corner_att: 'Att. Corner',
+    corner_def: 'Def. Corner',
+  },
+  es: {
+    base: 'Base',
+    attack: 'Ataque',
+    defense: 'Defensa',
+    kickoff: 'Saque Inicial',
+    corner_att: 'Córner Ofensivo',
+    corner_def: 'Córner Defensivo',
+  },
+};
+
+export const EXTRA_TACTIC_LABELS = {
+  passingStyle: {
+    short: 'Curto',
+    mixed: 'Misto',
+    direct: 'Direto',
+    long: 'Longo',
+  } as Record<PassingStyle, string>,
+  buildupPlay: {
+    gk_short: 'Saída Curta (GR)',
+    mixed: 'Mista',
+    long_ball: 'Bola Longa',
+  } as Record<BuildupPlay, string>,
+  attackFocus: {
+    wings: 'Pelos Flancos',
+    center: 'Pelo Centro',
+    mixed: 'Misto',
+  } as Record<AttackFocus, string>,
+  creativeFreedom: {
+    disciplined: 'Disciplinada',
+    balanced: 'Equilibrada',
+    expressive: 'Livre / Criativa',
+  } as Record<CreativeFreedom, string>,
+  attackTransition: {
+    counter: 'Contra-ataque',
+    possession: 'Manter Posse',
+  } as Record<AttackTransition, string>,
+  defenseTransition: {
+    counterpress: 'Repressão Alta',
+    regroup: 'Recuar e Compactar',
+  } as Record<DefenseTransition, string>,
+  markingSystem: {
+    zonal: 'Zonal',
+    mixed: 'Mista',
+    man: 'Homem a Homem',
+  } as Record<MarkingSystem, string>,
+};
+
 export function applyFormationToLineup(
   existingLineup: LineupSlot[],
   formation: FormationId
@@ -267,6 +455,7 @@ export function applyFormationToLineup(
     number: existingLineup[idx]?.number || slot.defaultNum,
     x: slot.x,
     y: slot.y,
+    instructions: existingLineup[idx]?.instructions ?? defaultPlayerInstruction(slot.role),
   }));
 }
 

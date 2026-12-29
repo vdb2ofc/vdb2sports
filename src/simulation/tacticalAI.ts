@@ -369,26 +369,47 @@ export function computeTacticalAnchor(input: AnchorInput): { x: number; y: numbe
     }
   }
 
-  // BASE FORMATION + BALL SHIFT
+  // BASE FORMATION (or custom ATTACK / DEFENSE phase coordinates!) + BALL SHIFT
   const ballAttackX = right ? ballX / TENIKA_PITCH_W : 1 - ballX / TENIKA_PITCH_W;
   const ballNormY = ballY / TENIKA_PITCH_H;
   const isDef = p.role === 'DEF';
   const isMid = p.role === 'MED';
   const isFwd = p.role === 'AV';
+  const slotCfg = tac.lineup[p.slotIndex];
+  const inst = slotCfg?.instructions;
 
-  let relX = p.baseX;
+  const customPhasePt = hasBall
+    ? tac.phasePositions?.attack?.[p.slotIndex]
+    : tac.phasePositions?.defense?.[p.slotIndex];
+
+  let relX = customPhasePt ? customPhasePt.x : p.baseX;
+  const baseYRef = customPhasePt ? customPhasePt.y : p.baseY;
+
   relX = 0.44 + (relX - 0.44) * st.compactX;
   relX += (ballAttackX - 0.5) * (isDef ? 0.3 : isMid ? 0.4 : 0.36);
-  relX += hasBall ? 0.065 : -0.055;
+  if (!customPhasePt) {
+    relX += hasBall ? 0.065 : -0.055;
+  }
 
-  const defLineAdj = isDef
-    ? lineShift(tac.defensiveLine) / TENIKA_PITCH_W
-    : (lineShift(tac.defensiveLine) * 0.4) / TENIKA_PITCH_W;
+  const lineAdjRaw =
+    typeof tac.lineHeightValue === 'number'
+      ? (tac.lineHeightValue - 50) * 0.14
+      : lineShift(tac.defensiveLine);
+  const defLineAdj = isDef ? lineAdjRaw / TENIKA_PITCH_W : (lineAdjRaw * 0.4) / TENIKA_PITCH_W;
   relX += (ment.shiftX + st.blockOffset) / TENIKA_PITCH_W + defLineAdj;
+
+  // Individual player instructions (stayBack / forwardRuns / duty)
+  if (inst) {
+    if (inst.stayBack) relX -= hasBall ? 0.08 : 0.04;
+    if (inst.forwardRuns && hasBall) relX += 0.085;
+    if (inst.duty === 'attack' && hasBall) relX += 0.045;
+    if (inst.duty === 'defend' && !hasBall) relX -= 0.045;
+  }
 
   // Vertical transition sprint during counter-attack!
   if (hasBall && counterTransitionTimer > 0 && (isFwd || isMid)) {
-    relX += 0.14 * (tac.style === 'counter' ? 1.25 : 0.85);
+    const transMul = tac.attackTransition === 'counter' || tac.style === 'counter' ? 1.25 : 0.85;
+    relX += 0.14 * transMul;
   }
 
   // One-two (tabela) partner pushes directly forward into space for return pass!
@@ -402,20 +423,28 @@ export function computeTacticalAnchor(input: AnchorInput): { x: number; y: numbe
     if (wave > 0.25) relX += 0.09;
   }
 
-  if (tac.style === 'wingplay' && Math.abs(p.baseY - 0.5) > 0.2 && (isMid || isFwd)) {
+  if (tac.style === 'wingplay' && Math.abs(baseYRef - 0.5) > 0.2 && (isMid || isFwd)) {
     relX += hasBall ? 0.075 : 0;
   }
 
-  relX = clamp(relX, 0.13, 0.89);
+  relX = clamp(relX, 0.11, 0.9);
 
-  const wf = widthFactor(tac.width);
-  let relY = 0.5 + (p.baseY - 0.5) * wf;
-  if (tac.style === 'wingplay' && Math.abs(p.baseY - 0.5) > 0.2 && hasBall) {
-    relY = 0.5 + Math.sign(p.baseY - 0.5) * Math.min(0.42, Math.abs(relY - 0.5) + 0.08);
+  const wf =
+    typeof tac.teamWidthValue === 'number'
+      ? 0.68 + (tac.teamWidthValue / 100) * 0.62
+      : widthFactor(tac.width);
+  let relY = 0.5 + (baseYRef - 0.5) * wf;
+  if ((tac.style === 'wingplay' || tac.attackFocus === 'wings') && Math.abs(baseYRef - 0.5) > 0.18 && hasBall) {
+    relY = 0.5 + Math.sign(baseYRef - 0.5) * Math.min(0.43, Math.abs(relY - 0.5) + 0.08);
+  } else if (tac.attackFocus === 'center' && hasBall) {
+    relY = 0.5 + (relY - 0.5) * 0.8;
+  }
+  if (inst?.roaming && hasBall) {
+    relY += Math.sin(ballX * 0.11 + p.slotIndex * 2.4) * 0.07;
   }
   const slideY = hasBall ? 0.16 : 0.24;
   relY += (ballNormY - 0.5) * slideY;
-  relY = clamp(relY, 0.09, 0.91);
+  relY = clamp(relY, 0.08, 0.92);
 
   return {
     x: right ? relX * TENIKA_PITCH_W : (1 - relX) * TENIKA_PITCH_W,
