@@ -1,0 +1,248 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Reusable Primitives ===
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isValidOptionalInt(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isValidBoundedStringList(data, key, maxLen) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || (data[key][0] is string && data[key][0].size() <= 160))
+      );
+    }
+
+    // === Validation Blueprints ===
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'provider', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && isValidOptionalString(data, 'email', 200)
+        && isValidOptionalString(data, 'photoURL', 500)
+        && (!( 'provider' in data) || data.provider in ['google.com', 'password', 'other'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorld(data, userId, worldId) {
+      return data.keys().hasAll(['ownerId', 'worldId', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'worldId', 'name', 'siteName', 'siteLogoUrl',
+          'disableAutoNews', 'hiddenAutoNewsIds',
+          'compCount', 'teamCount', 'editionCount', 'newsCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.worldId is string && data.worldId == worldId && isValidId(data.worldId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidOptionalString(data, 'siteName', 120)
+        && isValidOptionalString(data, 'siteLogoUrl', 250000)
+        && isValidOptionalBool(data, 'disableAutoNews')
+        && isValidBoundedStringList(data, 'hiddenAutoNewsIds', 200)
+        && isValidOptionalInt(data, 'compCount', 0, 500)
+        && isValidOptionalInt(data, 'teamCount', 0, 2000)
+        && isValidOptionalInt(data, 'editionCount', 0, 2000)
+        && isValidOptionalInt(data, 'newsCount', 0, 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorldRecord(data, userId) {
+      return data.keys().hasAll(['ownerId', 'id', 'payload', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'id', 'payload', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.payload is map
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFollow(data, userId) {
+      return data.keys().hasAll(['ownerId', 'teamId', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'teamId', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.teamId is string && data.teamId.size() >= 1 && data.teamId.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function ownsParentWorld(userId, worldId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/worlds/$(worldId))
+        && get(/databases/$(database)/documents/users/$(userId)/worlds/$(worldId)).data.ownerId == request.auth.uid;
+    }
+
+    // === /users/{userId} (PII Isolated — Owner Only) ===
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'provider', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // === /users/{userId}/follows/{followDocId} (Owner Only, Immutable) ===
+      match /follows/{followDocId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(followDocId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(followDocId)
+          && isValidFollow(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(followDocId);
+      }
+
+      // === /users/{userId}/worlds/{worldId} ===
+      match /worlds/{worldId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(worldId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(worldId)
+          && isValidWorld(incoming(), userId, worldId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(worldId)
+          && isValidWorld(incoming(), userId, worldId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().worldId == existing().worldId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'siteName', 'siteLogoUrl',
+            'disableAutoNews', 'hiddenAutoNewsIds',
+            'compCount', 'teamCount', 'editionCount', 'newsCount',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(worldId);
+
+        // === /competitions/{compDocId} ===
+        match /competitions/{compDocId} {
+          allow get: if isOwner(userId) && isValidId(compDocId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isOwner(userId)
+            && isValidId(compDocId)
+            && isValidWorldRecord(incoming(), userId)
+            && incoming().updatedAt == request.time
+            && ownsParentWorld(userId, worldId);
+          allow update: if isOwner(userId)
+            && isValidId(compDocId)
+            && isValidWorldRecord(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt'])
+            && ownsParentWorld(userId, worldId);
+          allow delete: if isOwner(userId) && isValidId(compDocId) && ownsParentWorld(userId, worldId);
+        }
+
+        // === /teams/{teamDocId} ===
+        match /teams/{teamDocId} {
+          allow get: if isOwner(userId) && isValidId(teamDocId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isOwner(userId)
+            && isValidId(teamDocId)
+            && isValidWorldRecord(incoming(), userId)
+            && incoming().updatedAt == request.time
+            && ownsParentWorld(userId, worldId);
+          allow update: if isOwner(userId)
+            && isValidId(teamDocId)
+            && isValidWorldRecord(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt'])
+            && ownsParentWorld(userId, worldId);
+          allow delete: if isOwner(userId) && isValidId(teamDocId) && ownsParentWorld(userId, worldId);
+        }
+
+        // === /editions/{editionDocId} ===
+        match /editions/{editionDocId} {
+          allow get: if isOwner(userId) && isValidId(editionDocId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isOwner(userId)
+            && isValidId(editionDocId)
+            && isValidWorldRecord(incoming(), userId)
+            && incoming().updatedAt == request.time
+            && ownsParentWorld(userId, worldId);
+          allow update: if isOwner(userId)
+            && isValidId(editionDocId)
+            && isValidWorldRecord(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt'])
+            && ownsParentWorld(userId, worldId);
+          allow delete: if isOwner(userId) && isValidId(editionDocId) && ownsParentWorld(userId, worldId);
+        }
+
+        // === /news/{newsDocId} ===
+        match /news/{newsDocId} {
+          allow get: if isOwner(userId) && isValidId(newsDocId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isOwner(userId)
+            && isValidId(newsDocId)
+            && isValidWorldRecord(incoming(), userId)
+            && incoming().updatedAt == request.time
+            && ownsParentWorld(userId, worldId);
+          allow update: if isOwner(userId)
+            && isValidId(newsDocId)
+            && isValidWorldRecord(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt'])
+            && ownsParentWorld(userId, worldId);
+          allow delete: if isOwner(userId) && isValidId(newsDocId) && ownsParentWorld(userId, worldId);
+        }
+      }
+    }
+  }
+}

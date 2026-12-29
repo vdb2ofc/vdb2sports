@@ -1,0 +1,165 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-28T08:15:00.000Z",
+  "competitions": [
+    {
+      "id": "petalas",
+      "abbr": "LPR",
+      "name": "Liga das Pétalas Reais",
+      "cat": "leagues",
+      "fmt": "league",
+      "colors": ["#FFD23F", "#FFFFFF"],
+      "years": [2022, 2023, 2024, 2025, 2026],
+      "seasonLabel": true,
+      "double": true,
+      "pool": "self",
+      "qualifications": [
+        {
+          "id": "auraleth-cup",
+          "label": "Auraleth Cup",
+          "color": "#19C3E6"
+        }
+      ],
+      "isCustom": true
+    }
+  ],
+  "teams": [
+    {
+      "id": "petalas:TDA",
+      "name": "Titanes de Atlas",
+      "short": "TDA",
+      "c1": "#FFD23F",
+      "c2": "#2B2113",
+      "lg": "petalas",
+      "squad": []
+    },
+    {
+      "id": "petalas:RFL",
+      "name": "Real Floris",
+      "short": "RFL",
+      "c1": "#FFFFFF",
+      "c2": "#2B2113",
+      "lg": "petalas",
+      "squad": []
+    },
+    {
+      "id": "petalas:AAT",
+      "name": "Academia Atlas",
+      "short": "AAT",
+      "c1": "#FFD23F",
+      "c2": "#FFFFFF",
+      "lg": "petalas",
+      "squad": []
+    },
+    {
+      "id": "petalas:WSC",
+      "name": "Wolfstone City",
+      "short": "WSC",
+      "c1": "#2B2113",
+      "c2": "#FFD23F",
+      "lg": "petalas",
+      "squad": []
+    },
+    {
+      "id": "petalas:IVF",
+      "name": "IVF",
+      "short": "IVF",
+      "c1": "#FFFFFF",
+      "c2": "#FFD23F",
+      "lg": "petalas",
+      "squad": []
+    },
+    {
+      "id": "petalas:INC",
+      "name": "Ines City",
+      "short": "INC",
+      "c1": "#FFD23F",
+      "c2": "#2B2113",
+      "lg": "petalas",
+      "squad": []
+    },
+    {
+      "id": "petalas:TDJ",
+      "name": "Titanes de Japoflor",
+      "short": "TDJ",
+      "c1": "#FFFFFF",
+      "c2": "#2B2113",
+      "lg": "petalas",
+      "squad": []
+    },
+    {
+      "id": "petalas:FLC",
+      "name": "Floristopia City",
+      "short": "FLC",
+      "c1": "#FFD23F",
+      "c2": "#FFFFFF",
+      "lg": "petalas",
+      "squad": []
+    },
+    {
+      "id": "petalas:FTC",
+      "name": "Flornesa TC",
+      "short": "FTC",
+      "c1": "#2B2113",
+      "c2": "#FFFFFF",
+      "lg": "petalas",
+      "squad": []
+    },
+    {
+      "id": "petalas:ADI",
+      "name": "AD Ines",
+      "short": "ADI",
+      "c1": "#FFFFFF",
+      "c2": "#FFD23F",
+      "lg": "petalas",
+      "squad": []
+    }
+  ],
+  "editions": {
+    "petalas-2026": {
+      "compId": "petalas",
+      "year": 2026,
+      "teamIds": [
+        "petalas:TDA",
+        "petalas:RFL",
+        "petalas:AAT",
+        "petalas:WSC",
+        "petalas:IVF",
+        "petalas:INC",
+        "petalas:TDJ",
+        "petalas:FLC",
+        "petalas:FTC",
+        "petalas:ADI"
+      ],
+      "matches": [],
+      "stages": [],
+      "groups": null,
+      "koKeys": [],
+      "champion": "petalas:TDA",
+      "championOverride": true,
+      "finished": true,
+      "tableOverrides": {
+        "petalas:TDA": { "p": 18, "w": 13, "d": 2, "l": 3, "gf": 22, "ga": 0, "pts": 41, "form": [] },
+        "petalas:RFL": { "p": 18, "w": 12, "d": 3, "l": 3, "gf": 22, "ga": 0, "pts": 39, "form": [] },
+        "petalas:AAT": { "p": 18, "w": 8, "d": 7, "l": 3, "gf": 11, "ga": 0, "pts": 31, "form": [] },
+        "petalas:WSC": { "p": 18, "w": 9, "d": 2, "l": 7, "gf": 5, "ga": 0, "pts": 29, "form": [] },
+        "petalas:IVF": { "p": 18, "w": 7, "d": 5, "l": 6, "gf": 2, "ga": 0, "pts": 26, "form": [] },
+        "petalas:INC": { "p": 18, "w": 6, "d": 4, "l": 8, "gf": 0, "ga": 4, "pts": 22, "form": [] },
+        "petalas:TDJ": { "p": 18, "w": 5, "d": 5, "l": 8, "gf": 0, "ga": 7, "pts": 20, "form": [] },
+        "petalas:FLC": { "p": 18, "w": 4, "d": 5, "l": 9, "gf": 0, "ga": 11, "pts": 17, "form": [] },
+        "petalas:FTC": { "p": 18, "w": 3, "d": 5, "l": 10, "gf": 0, "ga": 17, "pts": 14, "form": [] },
+        "petalas:ADI": { "p": 18, "w": 1, "d": 5, "l": 12, "gf": 0, "ga": 23, "pts": 8, "form": [] }
+      },
+      "teamQualifications": {
+        "petalas:TDA": ["auraleth-cup"],
+        "petalas:RFL": ["auraleth-cup"],
+        "petalas:AAT": ["auraleth-cup"],
+        "petalas:INC": ["auraleth-cup"],
+        "petalas:FLC": ["auraleth-cup"]
+      },
+      "isCustom": true,
+      "updatedAt": "2026-12-28T08:15:00.000Z"
+    }
+  },
+  "customNews": []
+}

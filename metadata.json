@@ -1,0 +1,6 @@
+{
+  "name": "Mundo Desportivo",
+  "description": "Portal de resultados, classificações, estatísticas, notícias e gestão de dados para o teu universo desportivo personalizado, pronto para hospedar no GitHub Pages.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

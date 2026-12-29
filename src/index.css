@@ -1,0 +1,100 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #FFFCF3;
+  --surface: #FFFFFF;
+  --surface-alt: #FAF5E8;
+  --ink: #2B2113;
+  --muted: #6E5F4A;
+  --line: #E8DBC0;
+  --yellow: #FFC72C;
+  --orange: #FF7A1A;
+  --orange-ink: #B34500;
+  --tint: #FFF0C4;
+  --tint2: #FFE6D1;
+  --on-accent: #2B2113;
+  --ok: #1E7A46;
+  --ok-bg: #E5F5EB;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #17120C;
+  --surface: #221B12;
+  --surface-alt: #2B2217;
+  --ink: #FFF3DA;
+  --muted: #C2B296;
+  --line: #3C3020;
+  --yellow: #FFC72C;
+  --orange: #FF8A33;
+  --orange-ink: #FFAA66;
+  --tint: #3B2E12;
+  --tint2: #3F2612;
+  --on-accent: #2B2113;
+  --ok: #5BD18B;
+  --ok-bg: #1A3324;
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--bg);
+    color: var(--ink);
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Bricolage Grotesque', 'Trebuchet MS', system-ui, sans-serif;
+    text-wrap: balance;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--orange);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom thin horizontal scrollbar for matchday chips & brackets */
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.thin-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thin-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--line);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

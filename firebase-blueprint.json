@@ -1,0 +1,266 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated by owner UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["google.com", "password", "other"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserWorld": {
+      "title": "UserWorld",
+      "description": "Metadata for a user's saved sports universe.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "worldId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "siteName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "siteLogoUrl": {
+          "type": "string",
+          "maxLength": 250000
+        },
+        "disableAutoNews": {
+          "type": "boolean"
+        },
+        "hiddenAutoNewsIds": {
+          "type": "array",
+          "description": "Bounded list of hidden auto news IDs (max 200)."
+        },
+        "compCount": {
+          "type": "integer"
+        },
+        "teamCount": {
+          "type": "integer"
+        },
+        "editionCount": {
+          "type": "integer"
+        },
+        "newsCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "worldId", "name", "createdAt", "updatedAt"]
+    },
+    "CompetitionRecord": {
+      "title": "CompetitionRecord",
+      "description": "Individual competition definition and custom format rules stored under a user world.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "payload": {
+          "type": "object",
+          "description": "Native Firestore map representing the Competition object including formatConfig and qualifications."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "payload", "updatedAt"]
+    },
+    "TeamRecord": {
+      "title": "TeamRecord",
+      "description": "Individual club or national team stored under a user world.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "payload": {
+          "type": "object",
+          "description": "Native Firestore map representing the Team object."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "payload", "updatedAt"]
+    },
+    "EditionRecord": {
+      "title": "EditionRecord",
+      "description": "Individual season edition (matches, stages, groups, standings overrides, qualifications).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "payload": {
+          "type": "object",
+          "description": "Native Firestore map representing the StoredEdition object."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "payload", "updatedAt"]
+    },
+    "NewsRecord": {
+      "title": "NewsRecord",
+      "description": "Individual custom news article stored under a user world.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "payload": {
+          "type": "object",
+          "description": "Native Firestore map representing the CustomNewsItem object."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "payload", "updatedAt"]
+    },
+    "FollowRecord": {
+      "title": "FollowRecord",
+      "description": "Private club or national team follow record belonging to an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "teamId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile document readable and writable strictly by the owning user."
+    },
+    "/users/{userId}/worlds/{worldId}": {
+      "schema": { "$ref": "#/entities/UserWorld" },
+      "description": "User-owned sports universe metadata document."
+    },
+    "/users/{userId}/worlds/{worldId}/competitions/{compDocId}": {
+      "schema": { "$ref": "#/entities/CompetitionRecord" },
+      "description": "Competitions and custom format configurations belonging to the parent world."
+    },
+    "/users/{userId}/worlds/{worldId}/teams/{teamDocId}": {
+      "schema": { "$ref": "#/entities/TeamRecord" },
+      "description": "Clubs and national teams belonging to the parent world."
+    },
+    "/users/{userId}/worlds/{worldId}/editions/{editionDocId}": {
+      "schema": { "$ref": "#/entities/EditionRecord" },
+      "description": "Season editions belonging to the parent world."
+    },
+    "/users/{userId}/worlds/{worldId}/news/{newsDocId}": {
+      "schema": { "$ref": "#/entities/NewsRecord" },
+      "description": "Custom news articles belonging to the parent world."
+    },
+    "/users/{userId}/follows/{followDocId}": {
+      "schema": { "$ref": "#/entities/FollowRecord" },
+      "description": "Clubs and national teams followed by the owning authenticated user."
+    }
+  }
+}
