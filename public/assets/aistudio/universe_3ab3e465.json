@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:16:20.193Z",
+  "updatedAt": "2026-12-30T18:16:24.181Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7705,7 +7705,7 @@
           "ag": null,
           "pens": null,
           "goals": [],
-          "stadium": "Coliseu de Wolfstone"
+          "stadium": "Estádio 1396"
         },
         {
           "id": "liga-pr3z-2027-g2-C-0-9sy",
@@ -7956,7 +7956,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:16:20.193Z"
+      "updatedAt": "2026-12-30T18:16:24.181Z"
     },
     "originals-2026": {
       "compId": "originals",
