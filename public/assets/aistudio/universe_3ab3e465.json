@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:18:39.981Z",
+  "updatedAt": "2026-12-30T18:19:12.307Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7772,14 +7772,15 @@
           "stage": "g3",
           "round": 3,
           "group": "C",
-          "home": "n:Marenta",
-          "away": "n:Nordheim",
-          "date": "2027-09-26T15:00:00.000Z",
+          "home": "n:Nordheim",
+          "away": "n:Solenne",
+          "date": "2027-02-15T16:00:00.000Z",
           "played": false,
           "hg": null,
           "ag": null,
           "pens": null,
-          "goals": []
+          "goals": [],
+          "stadium": "Estádio Marsen |V"
         },
         {
           "id": "liga-pr3z-2027-g3-D-0-9sy",
@@ -7959,7 +7960,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:18:39.981Z"
+      "updatedAt": "2026-12-30T18:19:12.307Z"
     },
     "originals-2026": {
       "compId": "originals",
