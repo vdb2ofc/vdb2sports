@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:05:56.673Z",
+  "updatedAt": "2026-12-30T18:06:00.581Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -955,19 +955,6 @@
         "Nuno Ocre"
       ],
       "lg": "nations"
-    },
-    {
-      "squad": [
-        "Vera Prisma",
-        "Alma Norte",
-        "Tiago Norte"
-      ],
-      "lg": "nations",
-      "c2": "#e25ab2",
-      "id": "n:Ilmara",
-      "name": "Ilmara",
-      "c1": "#2dbea8",
-      "short": "ILM"
     },
     {
       "c1": "#1106ac",
