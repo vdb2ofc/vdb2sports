@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:06:05.096Z",
+  "updatedAt": "2026-12-30T18:06:09.473Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -1046,19 +1046,6 @@
       "c2": "#949494",
       "short": "NEV",
       "id": "n:Solenne"
-    },
-    {
-      "squad": [
-        "Elias Brandão",
-        "Bruna Madrugada",
-        "Dário Ardente"
-      ],
-      "lg": "nations",
-      "id": "n:Sundria",
-      "c2": "#87e25a",
-      "c1": "#be2da6",
-      "name": "Sundria",
-      "short": "SUN"
     },
     {
       "lg": "nations",
