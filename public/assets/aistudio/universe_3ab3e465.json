@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:06:36.128Z",
+  "updatedAt": "2026-12-30T18:10:33.982Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -406,7 +406,36 @@
         "teamsPerGroup": 3
       },
       "isCustom": true,
-      "fmt": "cup"
+      "fmt": "cup",
+      "stadiums": [
+        {
+          "id": "st-myag69a2",
+          "name": "Estádio Marsen |V",
+          "city": "Vila Atlas",
+          "capacity": 24000,
+          "surface": "Natural"
+        },
+        {
+          "id": "st-myag6win",
+          "name": "Coliseu de Wolfstone",
+          "city": "Wolfstone",
+          "capacity": 25000
+        },
+        {
+          "id": "st-myag8fn7",
+          "name": "Estádio 1396",
+          "city": "Ilha das Flores",
+          "capacity": 14000,
+          "surface": "Natural"
+        },
+        {
+          "id": "st-myagaa7a",
+          "name": "Titã Rosa",
+          "city": "Flornesa",
+          "capacity": 20000,
+          "surface": "Natural"
+        }
+      ]
     },
     {
       "pool": "clubs",
