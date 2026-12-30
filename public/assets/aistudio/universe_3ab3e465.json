@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:12:27.851Z",
+  "updatedAt": "2026-12-30T18:13:42.327Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7682,14 +7682,15 @@
           "stage": "g2",
           "round": 2,
           "group": "A",
-          "home": "n:Zephyria",
-          "away": "n:Aurelia",
-          "date": "2027-09-19T15:00:00.000Z",
+          "home": "n:Aurelia",
+          "away": "n:Quenlith",
+          "date": "2027-02-11T16:00:00.000Z",
           "played": false,
           "hg": null,
           "ag": null,
           "pens": null,
-          "goals": []
+          "goals": [],
+          "stadium": "Estádio Marsen |V"
         },
         {
           "id": "liga-pr3z-2027-g2-B-0-9sy",
@@ -7953,7 +7954,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:12:27.851Z"
+      "updatedAt": "2026-12-30T18:13:42.327Z"
     },
     "originals-2026": {
       "compId": "originals",
