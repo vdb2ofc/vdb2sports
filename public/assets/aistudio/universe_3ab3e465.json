@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:06:20.154Z",
+  "updatedAt": "2026-12-30T18:06:23.890Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -1024,19 +1024,6 @@
       "c1": "#3d1800",
       "name": "Corulandia",
       "squad": []
-    },
-    {
-      "c2": "#e25a9c",
-      "id": "n:Ravenmark",
-      "squad": [
-        "Hugo Moreira",
-        "Kai Miragem",
-        "Hugo Magma"
-      ],
-      "lg": "nations",
-      "short": "RAV",
-      "name": "Ravenmark",
-      "c1": "#2dbcbe"
     },
     {
       "squad": [],
