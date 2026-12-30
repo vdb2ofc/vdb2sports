@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:16:52.822Z",
+  "updatedAt": "2026-12-30T18:18:11.930Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7742,14 +7742,15 @@
           "stage": "g3",
           "round": 3,
           "group": "A",
-          "home": "n:Aurelia",
+          "home": "n:Zephyria",
           "away": "n:Quenlith",
-          "date": "2027-09-26T15:00:00.000Z",
+          "date": "2027-02-14T16:00:00.000Z",
           "played": false,
           "hg": null,
           "ag": null,
           "pens": null,
-          "goals": []
+          "goals": [],
+          "stadium": "Estádio 1396"
         },
         {
           "id": "liga-pr3z-2027-g3-B-0-9sy",
@@ -7957,7 +7958,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:16:52.822Z"
+      "updatedAt": "2026-12-30T18:18:11.930Z"
     },
     "originals-2026": {
       "compId": "originals",
