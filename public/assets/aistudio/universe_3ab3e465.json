@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:20:07.630Z",
+  "updatedAt": "2026-12-30T18:21:51.028Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7804,12 +7804,13 @@
           "group": null,
           "home": null,
           "away": null,
-          "date": "2027-10-03T17:00:00.000Z",
+          "date": "2027-02-21T14:00:00.000Z",
           "played": false,
           "hg": null,
           "ag": null,
           "pens": null,
-          "goals": []
+          "goals": [],
+          "stadium": "Estádio 1396"
         },
         {
           "id": "liga-pr3z-2027-qf-1-l1-9sy",
@@ -7961,7 +7962,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:20:07.630Z"
+      "updatedAt": "2026-12-30T18:21:51.028Z"
     },
     "originals-2026": {
       "compId": "originals",
