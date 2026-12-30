@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:05:48.746Z",
+  "updatedAt": "2026-12-30T18:05:52.764Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -942,19 +942,6 @@
       "id": "n:Brumel",
       "lg": "nations",
       "squad": []
-    },
-    {
-      "lg": "nations",
-      "short": "COR",
-      "c2": "#d9e25a",
-      "id": "n:Corvanta",
-      "c1": "#7f2dbe",
-      "squad": [
-        "Gil Vermelhão",
-        "Kai Alvar",
-        "Ícaro Cinabre"
-      ],
-      "name": "Corvanta"
     },
     {
       "short": "DRA",
