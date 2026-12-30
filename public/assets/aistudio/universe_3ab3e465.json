@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:18:11.930Z",
+  "updatedAt": "2026-12-30T18:18:39.981Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7757,14 +7757,15 @@
           "stage": "g3",
           "round": 3,
           "group": "B",
-          "home": "n:Karthos",
-          "away": "n:Tolvaria",
-          "date": "2027-09-26T15:00:00.000Z",
+          "home": "n:Tolvaria",
+          "away": "n:Vesperia",
+          "date": "2027-02-14T20:00:00.000Z",
           "played": false,
           "hg": null,
           "ag": null,
           "pens": null,
-          "goals": []
+          "goals": [],
+          "stadium": "Estádio Marsen |V"
         },
         {
           "id": "liga-pr3z-2027-g3-C-0-9sy",
@@ -7958,7 +7959,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:18:11.930Z"
+      "updatedAt": "2026-12-30T18:18:39.981Z"
     },
     "originals-2026": {
       "compId": "originals",
