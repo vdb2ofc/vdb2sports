@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:16:24.181Z",
+  "updatedAt": "2026-12-30T18:16:52.822Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7727,14 +7727,15 @@
           "stage": "g2",
           "round": 2,
           "group": "D",
-          "home": "n:Kaelith",
-          "away": "n:Oldamar",
-          "date": "2027-09-19T15:00:00.000Z",
+          "home": "n:Oldamar",
+          "away": "n:Brumel",
+          "date": "2027-02-12T20:00:00.000Z",
           "played": false,
           "hg": null,
           "ag": null,
           "pens": null,
-          "goals": []
+          "goals": [],
+          "stadium": "Estádio 1396"
         },
         {
           "id": "liga-pr3z-2027-g3-A-0-9sy",
@@ -7956,7 +7957,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:16:24.181Z"
+      "updatedAt": "2026-12-30T18:16:52.822Z"
     },
     "originals-2026": {
       "compId": "originals",
