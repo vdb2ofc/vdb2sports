@@ -770,5 +770,58 @@ service cloud.firestore {
         && isValidId(followDocId)
         && existing().followerUid == request.auth.uid;
     }
+
+    function isValidLiveMatchDoc(data, matchDocId) {
+      return data.keys().hasAll([
+          'id', 'compName', 'homeId', 'homeName', 'homeShort',
+          'awayId', 'awayName', 'awayShort', 'homeScore', 'awayScore',
+          'half', 'minuteLabel', 'phase', 'isLive', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'compId', 'compName', 'stageLabel', 'year', 'matchId',
+          'homeId', 'homeName', 'homeShort', 'awayId', 'awayName', 'awayShort',
+          'homeScore', 'awayScore', 'penalties', 'half', 'minuteLabel',
+          'phase', 'isLive', 'stadium', 'turfSurface', 'lastEvent',
+          'youtubeUrl', 'events', 'stats', 'updatedByUid', 'updatedAt'
+        ])
+        && data.id is string && data.id == matchDocId && isValidId(data.id)
+        && isValidOptionalString(data, 'compId', 128)
+        && data.compName is string && data.compName.size() <= 120
+        && isValidOptionalString(data, 'stageLabel', 120)
+        && isValidOptionalInt(data, 'year', 1900, 2200)
+        && isValidOptionalString(data, 'matchId', 128)
+        && data.homeId is string && data.homeId.size() <= 128
+        && data.homeName is string && data.homeName.size() <= 120
+        && data.homeShort is string && data.homeShort.size() <= 12
+        && data.awayId is string && data.awayId.size() <= 128
+        && data.awayName is string && data.awayName.size() <= 120
+        && data.awayShort is string && data.awayShort.size() <= 12
+        && data.homeScore is int && data.homeScore >= 0 && data.homeScore <= 99
+        && data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 99
+        && (!('penalties' in data) || data.penalties is map)
+        && data.half is int && data.half >= 1 && data.half <= 2
+        && data.minuteLabel is string && data.minuteLabel.size() <= 32
+        && data.phase in ['prematch', 'first_half', 'halftime', 'second_half', 'penalties', 'fulltime', 'idle']
+        && data.isLive is bool
+        && isValidOptionalString(data, 'stadium', 120)
+        && isValidOptionalString(data, 'turfSurface', 40)
+        && isValidOptionalString(data, 'lastEvent', 240)
+        && isValidOptionalString(data, 'youtubeUrl', 300)
+        && isValidBoundedMapList(data, 'events', 25)
+        && (!('stats' in data) || data.stats is map)
+        && data.updatedByUid is string && data.updatedByUid == request.auth.uid && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    // === /live_matches/{matchDocId} (Public Live Scoreboard, Moderator-Only Write) ===
+    match /live_matches/{matchDocId} {
+      allow get: if isValidId(matchDocId);
+      allow list: if resource.data.isLive is bool;
+      allow create, update: if isModerator()
+        && isValidId(matchDocId)
+        && isValidLiveMatchDoc(incoming(), matchDocId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isModerator() && isValidId(matchDocId);
+    }
   }
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
   BarChart3,
   Camera,
   Check,
@@ -28,6 +29,12 @@ import { LiveButtonPitch } from '../components/LiveButtonPitch';
 import { TacticsEditorPanel } from '../components/TacticsEditorPanel';
 import { YouTubeLivePanel } from '../components/YouTubeLivePanel';
 import { resolveEdition } from '../data/seedData';
+import { useAuth } from '../lib/AuthContext';
+import { saveTeamTacticsToCloud } from '../lib/coachSync';
+import {
+  mapSimPhaseToBroadcast,
+  publishLiveMatchState,
+} from '../lib/liveSync';
 import {
   buildStreamWebSocketUrl,
   checkStreamRelayHealth,
@@ -83,6 +90,10 @@ interface LiveMatchesViewProps {
   universe: UniverseData;
   lang: Lang;
   isModerator?: boolean;
+  panelMode?: 'moderator' | 'coach';
+  coachTeamId?: string | null;
+  initialFixture?: { compId: string; year: number; matchId: string } | null;
+  onBackToHub?: () => void;
   onUpdateUniverse: (next: UniverseData) => void;
   onSelectTeam?: (teamId: string) => void;
 }
@@ -202,9 +213,15 @@ export function LiveMatchesView({
   universe,
   lang,
   isModerator = false,
+  panelMode = 'moderator',
+  coachTeamId = null,
+  initialFixture = null,
+  onBackToHub,
   onUpdateUniverse,
   onSelectTeam,
 }: LiveMatchesViewProps) {
+  const { user, userProfile } = useAuth();
+  const isCoachMode = !isModerator && panelMode === 'coach';
   const testPair = useMemo(() => resolveTestMatchTeams(universe), [universe]);
 
   const upcomingFixtures = useMemo<ScheduledFixtureItem[]>(() => {
@@ -227,13 +244,54 @@ export function LiveMatchesView({
         if (seen.has(key)) continue;
         seen.add(key);
         out.push({ key, comp, year: latestYear, match: m, home, away });
-        if (out.length >= 12) return out;
+        if (out.length >= 40) return out;
       }
     }
     return out;
   }, [universe]);
 
-  const [source, setSource] = useState<MatchSource>({ kind: 'test' });
+  const [source, setSource] = useState<MatchSource>(() => {
+    if (initialFixture) {
+      const fx = upcomingFixtures.find(
+        (f) =>
+          f.comp.id === initialFixture.compId &&
+          f.year === initialFixture.year &&
+          f.match.id === initialFixture.matchId
+      );
+      if (fx) {
+        return {
+          kind: 'fixture',
+          compId: fx.comp.id,
+          year: fx.year,
+          matchId: fx.match.id,
+          label: `${fx.comp.abbr} ${fx.year}`,
+          stadium: fx.match.stadium,
+        };
+      }
+    }
+    return { kind: 'test' };
+  });
+
+  useEffect(() => {
+    if (!initialFixture) return;
+    const fx = upcomingFixtures.find(
+      (f) =>
+        f.comp.id === initialFixture.compId &&
+        f.year === initialFixture.year &&
+        f.match.id === initialFixture.matchId
+    );
+    if (fx) {
+      setSource({
+        kind: 'fixture',
+        compId: fx.comp.id,
+        year: fx.year,
+        matchId: fx.match.id,
+        label: `${fx.comp.abbr} ${fx.year}`,
+        stadium: fx.match.stadium,
+      });
+    }
+  }, [initialFixture?.compId, initialFixture?.year, initialFixture?.matchId, upcomingFixtures]);
+
   const [customHomeId, setCustomHomeId] = useState<string>(testPair.home.id);
   const [customAwayId, setCustomAwayId] = useState<string>(testPair.away.id);
 
@@ -808,6 +866,100 @@ export function LiveMatchesView({
     setRenderNonce((n) => n + 1);
   };
 
+  // Broadcast live match state to Firestore so spectators & coaches follow in real time
+  const lastBroadcastAtRef = useRef<number>(0);
+  const lastBroadcastSigRef = useRef<string>('');
+  useEffect(() => {
+    if (!isModerator || !user) return;
+    const isActuallyLive =
+      snapshot.phase === 'playing' ||
+      snapshot.phase === 'set_piece' ||
+      snapshot.phase === 'goal_celebration' ||
+      snapshot.phase === 'halftime' ||
+      snapshot.phase === 'penalties';
+    const shouldPublish = isActuallyLive || snapshot.phase === 'fulltime';
+    if (!shouldPublish) return;
+
+    const sig = `${matchTeams.home.id}|${matchTeams.away.id}|${snapshot.phase}|${snapshot.homeScore}-${snapshot.awayScore}|${snapshot.events.length}`;
+    const importantChange = sig !== lastBroadcastSigRef.current;
+    const now = Date.now();
+    if (!importantChange && now - lastBroadcastAtRef.current < 3000) return;
+
+    lastBroadcastSigRef.current = sig;
+    lastBroadcastAtRef.current = now;
+
+    const clk = formatClock(snapshot.matchTimeSec, snapshot.half);
+    const totalPoss = snapshot.stats.home.possessionSec + snapshot.stats.away.possessionSec;
+    const hPoss = totalPoss > 0 ? Math.round((snapshot.stats.home.possessionSec / totalPoss) * 100) : 50;
+
+    void publishLiveMatchState(user.uid, {
+      compId: matchTeams.fixture?.comp.id,
+      compName: matchTeams.fixture ? matchTeams.fixture.comp.name : matchTeams.label,
+      stageLabel: matchTeams.fixture?.match.stage,
+      year: matchTeams.fixture?.year,
+      matchId: matchTeams.fixture?.match.id,
+      homeId: matchTeams.home.id,
+      homeName: matchTeams.home.name,
+      homeShort: matchTeams.home.short,
+      awayId: matchTeams.away.id,
+      awayName: matchTeams.away.name,
+      awayShort: matchTeams.away.short,
+      homeScore: snapshot.homeScore,
+      awayScore: snapshot.awayScore,
+      penalties: snapshot.penalties
+        ? { home: snapshot.penalties[0], away: snapshot.penalties[1] }
+        : undefined,
+      half: snapshot.half,
+      minuteLabel: clk.added ? `${clk.main} ${clk.added}` : clk.main,
+      phase: mapSimPhaseToBroadcast(snapshot.phase, snapshot.half),
+      isLive: isActuallyLive,
+      stadium: matchTeams.stadium || undefined,
+      turfSurface: snapshot.turfSurface,
+      lastEvent: snapshot.events[0]?.text,
+      youtubeUrl: ytSession?.watchUrl,
+      events: snapshot.events.slice(0, 20).map((ev) => ({
+        min: ev.min,
+        kind: ev.kind,
+        team: ev.side === 'home' || ev.side === 'away' ? ev.side : 'neutral',
+        text: ev.text,
+      })),
+      stats: {
+        home: {
+          shots: snapshot.stats.home.shots,
+          onTarget: snapshot.stats.home.shotsOnTarget,
+          possessionPct: hPoss,
+          passes: snapshot.stats.home.passes,
+          fouls: snapshot.stats.home.fouls,
+          reds: snapshot.stats.home.reds,
+          corners: snapshot.stats.home.corners,
+        },
+        away: {
+          shots: snapshot.stats.away.shots,
+          onTarget: snapshot.stats.away.shotsOnTarget,
+          possessionPct: 100 - hPoss,
+          passes: snapshot.stats.away.passes,
+          fouls: snapshot.stats.away.fouls,
+          reds: snapshot.stats.away.reds,
+          corners: snapshot.stats.away.corners,
+        },
+      },
+    });
+  }, [
+    isModerator,
+    user,
+    snapshot.phase,
+    snapshot.homeScore,
+    snapshot.awayScore,
+    snapshot.half,
+    snapshot.matchTimeSec,
+    snapshot.events,
+    snapshot.stats,
+    snapshot.penalties,
+    snapshot.turfSurface,
+    matchTeams,
+    ytSession?.watchUrl,
+  ]);
+
   const handleSaveTacticsToClub = (teamId: string, tactics: TeamTactics) => {
     const cloned: TeamTactics = {
       ...tactics,
@@ -816,7 +968,19 @@ export function LiveMatchesView({
     const nextTeams = universe.teams.map((t) =>
       t.id === teamId ? { ...t, tactics: cloned } : t
     );
-    onUpdateUniverse({ ...universe, teams: nextTeams });
+    if (user && (isModerator || (isCoachMode && coachTeamId === teamId))) {
+      void saveTeamTacticsToCloud({
+        teamId,
+        tactics: cloned,
+        updatedByUid: user.uid,
+        updatedByName: userProfile?.displayName || user.displayName || 'Treinador',
+      }).catch(() => {
+        // Non-blocking cloud save
+      });
+    }
+    if (isModerator) {
+      onUpdateUniverse({ ...universe, teams: nextTeams });
+    }
   };
 
   const handleStartOrToggle = () => {
@@ -1101,21 +1265,50 @@ export function LiveMatchesView({
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
+            {onBackToHub && (
+              <button
+                type="button"
+                onClick={onBackToHub}
+                className="mb-2 inline-flex items-center gap-1.5 text-xs font-bold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'en'
+                    ? 'Back to Live & Queue'
+                    : lang === 'es'
+                      ? 'Volver a En directo y Cola'
+                      : 'Voltar ao Em direto & Fila'}
+                </span>
+              </button>
+            )}
             <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--orange-ink)]">
               <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
-              {lang === 'en'
-                ? 'Tenika 7v7 · Live Button Simulation'
-                : lang === 'es'
-                  ? 'Tenika 7×7 · Simulación en Directo'
-                  : 'Tenika 7×7 · Simulação de Botões ao Vivo'}
+              {isCoachMode
+                ? lang === 'en'
+                  ? 'Coach Control Panel'
+                  : lang === 'es'
+                    ? 'Panel de Control del Entrenador'
+                    : 'Painel de Controlo do Treinador'
+                : lang === 'en'
+                  ? 'Tenika 7v7 · Live Button Simulation'
+                  : lang === 'es'
+                    ? 'Tenika 7×7 · Simulación en Directo'
+                    : 'Tenika 7×7 · Simulação de Botões ao Vivo'}
             </div>
             <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight text-[var(--ink)] sm:text-3xl">
-              {lang === 'en' ? 'Live Matches' : lang === 'es' ? 'En directo' : 'Em direto'}
+              {isCoachMode
+                ? `${matchTeams.home.name} vs ${matchTeams.away.name}`
+                : lang === 'en'
+                  ? 'Simulation & Test Panel'
+                  : lang === 'es'
+                    ? 'Panel de Simulación y Pruebas'
+                    : 'Painel de Simulação & Testes'}
             </h1>
           </div>
         </div>
 
-        {/* Match selector pills */}
+        {/* Match selector pills (moderator only) */}
+        {!isCoachMode && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1 thin-scroll">
           <button
             type="button"
@@ -1188,9 +1381,10 @@ export function LiveMatchesView({
             );
           })}
         </div>
+        )}
 
-        {/* Custom matchup picker when active */}
-        {source.kind === 'custom' && (
+        {/* Custom matchup picker when active (moderator only) */}
+        {!isCoachMode && source.kind === 'custom' && (
           <div className="grid grid-cols-1 gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--muted)]">
               <span>{lang === 'en' ? 'Home team' : lang === 'es' ? 'Equipo local' : 'Equipa da casa'}</span>
@@ -1680,16 +1874,20 @@ export function LiveMatchesView({
                       ? `Relato (${snapshot.events.length})`
                       : `Relato (${snapshot.events.length})`,
               },
-              {
-                key: 'diag' as LowerTab,
-                icon: Sparkles,
-                label:
-                  lang === 'en'
-                    ? 'AI Diagnostics'
-                    : lang === 'es'
-                      ? 'Diagnóstico IA'
-                      : 'Diagnóstico IA',
-              },
+              ...(!isCoachMode
+                ? [
+                    {
+                      key: 'diag' as LowerTab,
+                      icon: Sparkles,
+                      label:
+                        lang === 'en'
+                          ? 'AI Diagnostics'
+                          : lang === 'es'
+                            ? 'Diagnóstico IA'
+                            : 'Diagnóstico IA',
+                    },
+                  ]
+                : []),
             ]
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1712,25 +1910,29 @@ export function LiveMatchesView({
           })}
         </div>
 
-        {/* Tactics & Lineup Editors Side-by-Side */}
+        {/* Tactics & Lineup Editors (Coach sees only their own team) */}
         {lowerTab === 'tactics' && (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <TacticsEditorPanel
-              team={matchTeams.home}
-              tactics={homeTactics}
-              lang={lang}
-              sideLabel={lang === 'en' ? 'Home' : lang === 'es' ? 'Local' : 'Casa'}
-              onChange={handleHomeTacticsChange}
-              onSaveToClub={handleSaveTacticsToClub}
-            />
-            <TacticsEditorPanel
-              team={matchTeams.away}
-              tactics={awayTactics}
-              lang={lang}
-              sideLabel={lang === 'en' ? 'Away' : lang === 'es' ? 'Visitante' : 'Fora'}
-              onChange={handleAwayTacticsChange}
-              onSaveToClub={handleSaveTacticsToClub}
-            />
+          <div className={`grid grid-cols-1 gap-4 ${isCoachMode ? '' : 'lg:grid-cols-2'}`}>
+            {(!isCoachMode || matchTeams.home.id === coachTeamId) && (
+              <TacticsEditorPanel
+                team={matchTeams.home}
+                tactics={homeTactics}
+                lang={lang}
+                sideLabel={lang === 'en' ? 'Home' : lang === 'es' ? 'Local' : 'Casa'}
+                onChange={handleHomeTacticsChange}
+                onSaveToClub={handleSaveTacticsToClub}
+              />
+            )}
+            {(!isCoachMode || matchTeams.away.id === coachTeamId) && (
+              <TacticsEditorPanel
+                team={matchTeams.away}
+                tactics={awayTactics}
+                lang={lang}
+                sideLabel={lang === 'en' ? 'Away' : lang === 'es' ? 'Visitante' : 'Fora'}
+                onChange={handleAwayTacticsChange}
+                onSaveToClub={handleSaveTacticsToClub}
+              />
+            )}
           </div>
         )}
 

@@ -15,7 +15,11 @@ import {
 } from './data/storage';
 import { TRANSLATIONS } from './i18n/translations';
 import { useAuth } from './lib/AuthContext';
-import { loadPublicWorld, PRINCIPAL_MODERATOR_EMAIL } from './lib/cloudSync';
+import {
+  loadPublicWorld,
+  PRINCIPAL_MODERATOR_EMAIL,
+  publishPublicWorld,
+} from './lib/cloudSync';
 import {
   fetchAllTeamPhilosophies,
   fetchAllTeamTacticsOverrides,
@@ -37,6 +41,7 @@ import { CompetitionDetailView } from './views/CompetitionDetailView';
 import { CompetitionsView } from './views/CompetitionsView';
 import { DataManagerView, type ManagerSubTab } from './views/DataManagerView';
 import { HomeView } from './views/HomeView';
+import { LiveHubView, type SelectedFixtureTarget } from './views/LiveHubView';
 import { LiveMatchesView } from './views/LiveMatchesView';
 import { NewsView } from './views/NewsView';
 import { ProfileView } from './views/ProfileView';
@@ -95,11 +100,13 @@ const RESTRICTED_COPY = {
 };
 
 export default function App() {
-  const { user, userProfile, isModerator, isApprovedCoach } = useAuth();
+  const { user, userProfile, isModerator, coachApp, isApprovedCoach, setPublicMeta } = useAuth();
   const [universe, setUniverse] = useState<UniverseData>(() => loadUniverse());
   const [lang, setLang] = useState<Lang>(() => getInitialLang());
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
   const [view, setView] = useState<string>(() => getHashView());
+  const [liveSubView, setLiveSubView] = useState<'hub' | 'moderator' | 'coach'>('hub');
+  const [liveFixture, setLiveFixture] = useState<SelectedFixtureTarget | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [coachesDirectory, setCoachesDirectory] = useState<CoachDirectoryEntry[]>([]);
   const [tacticsTargetTeamId, setTacticsTargetTeamId] = useState<string | null>(null);
@@ -108,6 +115,7 @@ export default function App() {
   const tacticsOverridesRef = useRef<Record<string, TeamTactics>>({});
   const philosophiesRef = useRef<Record<string, ClubPhilosophy>>({});
   const ghSyncTimerRef = useRef<number | null>(null);
+  const cloudPublishTimerRef = useRef<number | null>(null);
 
   const [managerTarget, setManagerTarget] = useState<{
     subTab: ManagerSubTab;
@@ -183,6 +191,9 @@ export default function App() {
     return () => {
       if (ghSyncTimerRef.current !== null) {
         window.clearTimeout(ghSyncTimerRef.current);
+      }
+      if (cloudPublishTimerRef.current !== null) {
+        window.clearTimeout(cloudPublishTimerRef.current);
       }
     };
   }, []);
@@ -292,6 +303,29 @@ export default function App() {
     };
   }, []);
 
+  const scheduleCloudPublish = (next: UniverseData) => {
+    if (!isModerator || !user) return;
+    if (cloudPublishTimerRef.current !== null) {
+      window.clearTimeout(cloudPublishTimerRef.current);
+    }
+    cloudPublishTimerRef.current = window.setTimeout(() => {
+      cloudPublishTimerRef.current = null;
+      publishPublicWorld(user.uid, next)
+        .then(({ meta }) => {
+          setPublicMeta(meta);
+          setGhToast({ ok: true, msg: 'Alterações guardadas para todos os utilizadores.' });
+          window.setTimeout(() => setGhToast(null), 4000);
+        })
+        .catch(() => {
+          setGhToast({
+            ok: false,
+            msg: 'Não foi possível guardar na nuvem. Verifica a ligação e tenta novamente.',
+          });
+          window.setTimeout(() => setGhToast(null), 6000);
+        });
+    }, 1800);
+  };
+
   const scheduleGitHubSync = (next: UniverseData) => {
     if (!isModerator || !user) return;
     if (ghSyncTimerRef.current !== null) {
@@ -302,7 +336,7 @@ export default function App() {
       syncUniverseToGitHub(user, next, `Atualização VDB2 Sports (${new Date().toISOString()})`)
         .then((res) => {
           if (res.ok) {
-            setGhToast({ ok: true, msg: 'Guardado no GitHub', url: res.commitUrl });
+            setGhToast({ ok: true, msg: 'Guardado na nuvem e no GitHub', url: res.commitUrl });
             window.setTimeout(() => setGhToast(null), 5000);
           } else if (res.configured) {
             setGhToast({ ok: false, msg: res.message || 'Erro ao guardar no GitHub.' });
@@ -312,13 +346,14 @@ export default function App() {
         .catch(() => {
           // Non-blocking background sync
         });
-    }, 2500);
+    }, 3000);
   };
 
   const handleUpdateUniverse = (next: UniverseData, preserveTimestamp = false) => {
     setUniverse(next);
     saveUniverse(next, preserveTimestamp);
     if (!preserveTimestamp) {
+      scheduleCloudPublish(next);
       scheduleGitHubSync(next);
     }
   };
@@ -332,6 +367,7 @@ export default function App() {
       };
       saveUniverse(next, true);
       if (isModerator) {
+        scheduleCloudPublish(next);
         scheduleGitHubSync(next);
       }
       return next;
@@ -341,6 +377,9 @@ export default function App() {
 
   const navigate = (nextView: string) => {
     setView(nextView);
+    if (nextView === 'direto') {
+      setLiveSubView('hub');
+    }
     try {
       window.history.replaceState(null, '', `#${nextView}`);
     } catch {
@@ -534,13 +573,57 @@ export default function App() {
             onUpdateUniverse={isModerator ? handleUpdateUniverse : undefined}
           />
         ) : view === 'direto' ? (
-          <LiveMatchesView
-            universe={universe}
-            lang={lang}
-            isModerator={isModerator}
-            onUpdateUniverse={isModerator ? handleUpdateUniverse : () => {}}
-            onSelectTeam={openTeamProfile}
-          />
+          liveSubView === 'moderator' && isModerator ? (
+            <LiveMatchesView
+              universe={universe}
+              lang={lang}
+              isModerator
+              panelMode="moderator"
+              initialFixture={liveFixture}
+              onBackToHub={() => setLiveSubView('hub')}
+              onUpdateUniverse={handleUpdateUniverse}
+              onSelectTeam={openTeamProfile}
+            />
+          ) : liveSubView === 'coach' && isApprovedCoach && coachApp?.assignedTeamId ? (
+            <LiveMatchesView
+              universe={universe}
+              lang={lang}
+              isModerator={false}
+              panelMode="coach"
+              coachTeamId={coachApp.assignedTeamId}
+              initialFixture={liveFixture}
+              onBackToHub={() => setLiveSubView('hub')}
+              onUpdateUniverse={() => {}}
+              onSelectTeam={openTeamProfile}
+            />
+          ) : (
+            <LiveHubView
+              universe={universe}
+              lang={lang}
+              onSelectTeam={openTeamProfile}
+              onOpenModeratorPanel={(fx) => {
+                if (!isModerator) return;
+                setLiveFixture(fx ?? null);
+                setLiveSubView('moderator');
+              }}
+              onOpenCoachPanel={(fx) => {
+                if (!isApprovedCoach || !coachApp?.assignedTeamId) return;
+                if (fx) {
+                  const ed = universe.editions[`${fx.compId}-${fx.year}`];
+                  const match = ed?.matches?.find((m) => m.id === fx.matchId);
+                  if (
+                    match &&
+                    match.home !== coachApp.assignedTeamId &&
+                    match.away !== coachApp.assignedTeamId
+                  ) {
+                    return;
+                  }
+                }
+                setLiveFixture(fx ?? null);
+                setLiveSubView('coach');
+              }}
+            />
+          )
         ) : view === 'clubes' ? (
           <TeamsDirectoryView
             universe={universe}

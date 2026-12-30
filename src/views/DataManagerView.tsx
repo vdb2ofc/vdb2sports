@@ -1658,7 +1658,7 @@ export function DataManagerView({
               </div>
             )}
 
-            {ghResult && (
+            {ghResult && ghResult.message !== ghStatus?.error && (
               <div
                 className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3 text-xs font-semibold ${
                   ghResult.ok

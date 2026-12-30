@@ -17,11 +17,8 @@ export interface GitHubSyncStatus {
 }
 
 function explainHttpError(status: number, fallback: string): string {
-  if (status === 404) {
-    return `Rota de sincronização não encontrada neste servidor (HTTP 404). Abre o preview de desenvolvimento ou republica a aplicação.`;
-  }
-  if (status === 405) {
-    return `Este servidor não aceita pedidos de sincronização (HTTP 405).`;
+  if (status === 404 || status === 405) {
+    return `A sincronização direta com o GitHub só está disponível no ambiente com servidor (Preview de desenvolvimento). Mesmo sem ela, todas as alterações continuam guardadas automaticamente na nuvem para todos os utilizadores.`;
   }
   if (status === 413) {
     return `Os dados do site são demasiado grandes para enviar de uma só vez (HTTP 413).`;

@@ -519,6 +519,41 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["followerUid", "targetKey", "targetType", "targetId", "createdAt"]
+    },
+    "LiveMatchState": {
+      "title": "LiveMatchState",
+      "description": "Real-time non-PII live match broadcast state published by the principal moderator for spectators and coaches.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "compId": { "type": "string", "maxLength": 128 },
+        "compName": { "type": "string", "maxLength": 120 },
+        "stageLabel": { "type": "string", "maxLength": 120 },
+        "year": { "type": "integer", "minimum": 1900, "maximum": 2200 },
+        "matchId": { "type": "string", "maxLength": 128 },
+        "homeId": { "type": "string", "maxLength": 128 },
+        "homeName": { "type": "string", "maxLength": 120 },
+        "homeShort": { "type": "string", "maxLength": 12 },
+        "awayId": { "type": "string", "maxLength": 128 },
+        "awayName": { "type": "string", "maxLength": 120 },
+        "awayShort": { "type": "string", "maxLength": 12 },
+        "homeScore": { "type": "integer", "minimum": 0, "maximum": 99 },
+        "awayScore": { "type": "integer", "minimum": 0, "maximum": 99 },
+        "penalties": { "type": "object" },
+        "half": { "type": "integer", "minimum": 1, "maximum": 2 },
+        "minuteLabel": { "type": "string", "maxLength": 32 },
+        "phase": { "type": "string", "enum": ["prematch", "first_half", "halftime", "second_half", "penalties", "fulltime", "idle"] },
+        "isLive": { "type": "boolean" },
+        "stadium": { "type": "string", "maxLength": 120 },
+        "turfSurface": { "type": "string", "maxLength": 40 },
+        "lastEvent": { "type": "string", "maxLength": 240 },
+        "youtubeUrl": { "type": "string", "maxLength": 300 },
+        "events": { "type": "array" },
+        "stats": { "type": "object" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "compName", "homeId", "homeName", "homeShort", "awayId", "awayName", "awayShort", "homeScore", "awayScore", "half", "minuteLabel", "phase", "isLive", "updatedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -601,6 +636,10 @@
     "/public_follows/{followDocId}": {
       "schema": { "$ref": "#/entities/PublicFollowRecord" },
       "description": "Public follow edges keyed by {followerUid}__{targetKey} for accurate follower counts across clubs, nations, coaches, and profiles."
+    },
+    "/live_matches/{matchDocId}": {
+      "schema": { "$ref": "#/entities/LiveMatchState" },
+      "description": "Public non-PII live match broadcast state readable by spectators and coaches, writable strictly by the principal moderator."
     }
   }
 }

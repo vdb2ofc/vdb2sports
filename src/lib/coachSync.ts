@@ -351,16 +351,19 @@ export async function acceptJobOfferAsCoach(params: {
   const safeMailId = toSafeDocId(params.offerMailId);
   const cleanTeamId = params.teamId.trim().slice(0, 128);
   try {
-    await updateDoc(doc(db, 'coach_applications', safeUid), {
-      assignedTeamId: cleanTeamId,
-      acceptedOfferId: safeMailId,
-      updatedAt: serverTimestamp(),
-    });
+    // 1. Mark the mail offer as 'hired' FIRST so firestore.rules isValidCoachOfferAccept() passes
     await updateDoc(doc(db, 'coach_mail', safeMailId), {
       decision: 'hired',
       read: true,
       updatedAt: serverTimestamp(),
     });
+    // 2. Assign the team on coach_applications
+    await updateDoc(doc(db, 'coach_applications', safeUid), {
+      assignedTeamId: cleanTeamId,
+      acceptedOfferId: safeMailId,
+      updatedAt: serverTimestamp(),
+    });
+    // 3. Mirror assignedTeamId onto the public coach_directory profile
     try {
       await updateDoc(doc(db, 'coach_directory', safeUid), {
         assignedTeamId: cleanTeamId,
