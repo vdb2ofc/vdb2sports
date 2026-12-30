@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:24:01.512Z",
+  "updatedAt": "2026-12-30T18:25:31.810Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7879,12 +7879,13 @@
           "group": null,
           "home": null,
           "away": null,
-          "date": "2027-10-10T19:00:00.000Z",
+          "date": "2027-02-24T20:00:00.000Z",
           "played": false,
           "hg": null,
           "ag": null,
           "pens": null,
-          "goals": []
+          "goals": [],
+          "stadium": "Titã Rosa"
         },
         {
           "id": "liga-pr3z-2027-f-0-l1-9sy",
@@ -7966,7 +7967,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:24:01.512Z"
+      "updatedAt": "2026-12-30T18:25:31.810Z"
     },
     "originals-2026": {
       "compId": "originals",
