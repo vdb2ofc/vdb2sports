@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:05:52.764Z",
+  "updatedAt": "2026-12-30T18:05:56.673Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -955,19 +955,6 @@
         "Nuno Ocre"
       ],
       "lg": "nations"
-    },
-    {
-      "short": "HAL",
-      "lg": "nations",
-      "name": "Halvoria",
-      "id": "n:Halvoria",
-      "c2": "#5acbe2",
-      "c1": "#be8e2d",
-      "squad": [
-        "Vasco Tronco",
-        "Pedro Corvo",
-        "Samuel Topázio"
-      ]
     },
     {
       "squad": [
