@@ -20,17 +20,28 @@ import {
 import {
   buildClubEmailAddress,
   buildCoachEmailAddress,
+  LICENSE_LEVELS,
+  normalizeLicenseLevel,
   PHILOSOPHY_LABELS,
+  VDB2_OFFICIAL_EMAIL,
 } from '../simulation/clubPhilosophy';
-import type { CoachApplication, Lang, Team } from '../types/sports';
+import type { CoachApplication, CoachLicenseLevel, Lang, Team } from '../types/sports';
 
 interface CoachAdminPanelProps {
   lang: Lang;
   teams: Team[];
   onNotify: (msg: string) => void;
+  onCoachAssigned?: (teamId: string, coachName: string) => void;
+  onDirectoryChanged?: () => void;
 }
 
-export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps) {
+export function CoachAdminPanel({
+  lang,
+  teams,
+  onNotify,
+  onCoachAssigned,
+  onDirectoryChanged,
+}: CoachAdminPanelProps) {
   const [apps, setApps] = useState<CoachApplication[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
@@ -39,12 +50,14 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
 
   // Review draft fields
   const [reviewNote, setReviewNote] = useState('');
+  const [licenseDraft, setLicenseDraft] = useState<CoachLicenseLevel>('Amador');
   const [coachEmailDraft, setCoachEmailDraft] = useState('');
   const [assignedTeamDraft, setAssignedTeamDraft] = useState('');
   const [winsDraft, setWinsDraft] = useState(0);
   const [drawsDraft, setDrawsDraft] = useState(0);
   const [lossesDraft, setLossesDraft] = useState(0);
   const [titlesDraft, setTitlesDraft] = useState(0);
+  const [mailMode, setMailMode] = useState<'proposal' | 'notice'>('proposal');
 
   // Manual proposal composer
   const [propTeamId, setPropTeamId] = useState('');
@@ -72,6 +85,7 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
   const selectApp = (a: CoachApplication) => {
     setSelectedUid(a.uid);
     setReviewNote(a.reviewNote || '');
+    setLicenseDraft(normalizeLicenseLevel(a.licenseLevel));
     setCoachEmailDraft(a.coachEmail || buildCoachEmailAddress(a.displayName, a.uid));
     setAssignedTeamDraft(a.assignedTeamId || '');
     setWinsDraft(a.wins ?? 0);
@@ -101,6 +115,7 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
         app: selected,
         decision,
         reviewNote,
+        licenseLevel: licenseDraft,
         assignedTeamId: assignedTeamDraft,
         customCoachEmail: coachEmailDraft,
         wins: winsDraft,
@@ -109,9 +124,13 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
         titles: titlesDraft,
       });
       setApps((prev) => prev.map((a) => (a.uid === updated.uid ? updated : a)));
+      if (decision === 'approved' && assignedTeamDraft && onCoachAssigned) {
+        onCoachAssigned(assignedTeamDraft, updated.displayName);
+      }
+      onDirectoryChanged?.();
       onNotify(
         decision === 'approved'
-          ? `Treinador ${updated.displayName} aprovado!`
+          ? `Treinador ${updated.displayName} aprovado (${updated.licenseLevel})!`
           : `Candidatura de ${updated.displayName} recusada.`
       );
     } catch {
@@ -129,6 +148,10 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
       setApps((prev) =>
         prev.map((a) => (a.uid === selected.uid ? { ...a, assignedTeamId: assignedTeamDraft } : a))
       );
+      if (assignedTeamDraft && onCoachAssigned) {
+        onCoachAssigned(assignedTeamDraft, selected.displayName);
+      }
+      onDirectoryChanged?.();
       onNotify('Equipa atribuída atualizada.');
     } catch {
       onNotify('Erro ao atribuir equipa.');
@@ -139,7 +162,38 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
 
   const handleSendProposal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selected || selected.status !== 'approved' || !propTeamId) return;
+    if (!selected || selected.status !== 'approved') return;
+    const toAddr = selected.coachEmail || buildCoachEmailAddress(selected.displayName, selected.uid);
+
+    if (mailMode === 'notice') {
+      if (!propSubject.trim() && !propBody.trim()) return;
+      setBusy(true);
+      try {
+        await createCoachMailMessage({
+          coachUid: selected.uid,
+          direction: 'inbox',
+          category: 'notice',
+          fromAddress: VDB2_OFFICIAL_EMAIL,
+          fromName: 'VDB2 Sports · Oficial',
+          toAddress: toAddr,
+          toName: selected.displayName,
+          subject: propSubject.trim() || 'Aviso Oficial — VDB2 Sports',
+          body: propBody.trim() || 'Aviso da equipa VDB2 Sports.',
+          decision: 'none',
+          sentByModerator: true,
+        });
+        setPropSubject('');
+        setPropBody('');
+        onNotify(`Aviso oficial enviado para ${selected.displayName}!`);
+      } catch {
+        onNotify('Erro ao enviar aviso.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (!propTeamId) return;
     const team = teams.find((t) => t.id === propTeamId);
     if (!team) return;
     setBusy(true);
@@ -150,7 +204,7 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
         category: 'proposal',
         fromAddress: buildClubEmailAddress(team),
         fromName: `Direção · ${team.name}`,
-        toAddress: selected.coachEmail || buildCoachEmailAddress(selected.displayName, selected.uid),
+        toAddress: toAddr,
         toName: selected.displayName,
         teamId: team.id,
         subject: propSubject.trim() || `Proposta Oficial de Treinador — ${team.name}`,
@@ -366,7 +420,21 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
 
               {/* Moderation Controls */}
               <div className="space-y-3 border-t border-[var(--line)] pt-4">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--muted)]">
+                    <span>Licença (apenas VDB2 Sports)</span>
+                    <select
+                      value={licenseDraft}
+                      onChange={(e) => setLicenseDraft(e.target.value as CoachLicenseLevel)}
+                      className="rounded-xl border border-[var(--orange)]/50 bg-[var(--bg)] px-2.5 py-2 text-xs font-extrabold text-[var(--ink)]"
+                    >
+                      {LICENSE_LEVELS.map((lv) => (
+                        <option key={lv} value={lv}>
+                          {lv}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--muted)]">
                     <span>Email oficial de treinador</span>
                     <input
@@ -383,7 +451,7 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
                       <select
                         value={assignedTeamDraft}
                         onChange={(e) => setAssignedTeamDraft(e.target.value)}
-                        className="flex-1 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-2.5 py-2 text-xs font-bold text-[var(--ink)]"
+                        className="flex-1 min-w-0 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-2.5 py-2 text-xs font-bold text-[var(--ink)]"
                       >
                         <option value="">Sem equipa (livre)</option>
                         {teams.map((t) => (
@@ -397,9 +465,9 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
                           type="button"
                           disabled={busy}
                           onClick={handleQuickSaveTeam}
-                          className="rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] cursor-pointer"
+                          className="rounded-xl border border-[var(--line)] bg-[var(--bg)] px-2.5 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] cursor-pointer shrink-0"
                         >
-                          Guardar
+                          OK
                         </button>
                       )}
                     </div>
@@ -463,52 +531,94 @@ export function CoachAdminPanel({ lang, teams, onNotify }: CoachAdminPanelProps)
                 </div>
               </div>
 
-              {/* Manual Proposal Sender (only when approved) */}
+              {/* Manual Proposal / Official VDB2 Notice Sender */}
               {selected.status === 'approved' && (
                 <form
                   onSubmit={handleSendProposal}
                   className="space-y-3 rounded-2xl border border-[var(--orange)]/30 bg-[var(--bg)] p-4"
                 >
-                  <h4 className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--ink)]">
-                    <Mail className="h-4 w-4 text-[var(--orange)]" />
-                    <span>Enviar Proposta Manual de Clube / Seleção</span>
-                  </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--ink)]">
+                      <Mail className="h-4 w-4 text-[var(--orange)]" />
+                      <span>
+                        {mailMode === 'notice'
+                          ? `Enviar Aviso Oficial (${VDB2_OFFICIAL_EMAIL})`
+                          : 'Enviar Proposta Manual de Clube / Seleção'}
+                      </span>
+                    </h4>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setMailMode('proposal')}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                          mailMode === 'proposal'
+                            ? 'bg-[var(--yellow)] text-[var(--on-accent)]'
+                            : 'bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        Proposta
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMailMode('notice')}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                          mailMode === 'notice'
+                            ? 'bg-[var(--orange)] text-white'
+                            : 'bg-[var(--surface)] text-[var(--muted)]'
+                        }`}
+                      >
+                        Aviso VDB2
+                      </button>
+                    </div>
+                  </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <select
-                      value={propTeamId}
-                      onChange={(e) => setPropTeamId(e.target.value)}
-                      className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs font-bold text-[var(--ink)]"
-                    >
-                      {teams.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.lg === 'nations' ? 'Seleção' : 'Clube'})
-                        </option>
-                      ))}
-                    </select>
+                    {mailMode === 'proposal' && (
+                      <select
+                        value={propTeamId}
+                        onChange={(e) => setPropTeamId(e.target.value)}
+                        className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs font-bold text-[var(--ink)]"
+                      >
+                        {teams.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name} ({t.lg === 'nations' ? 'Seleção' : 'Clube'})
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <input
                       type="text"
                       maxLength={160}
-                      placeholder="Assunto (ex.: Convite para treinar...)"
+                      placeholder={
+                        mailMode === 'notice'
+                          ? 'Assunto do aviso oficial...'
+                          : 'Assunto (ex.: Convite para treinar...)'
+                      }
                       value={propSubject}
                       onChange={(e) => setPropSubject(e.target.value)}
-                      className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)]"
+                      className={`rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)] ${
+                        mailMode === 'notice' ? 'sm:col-span-2' : ''
+                      }`}
                     />
                   </div>
                   <textarea
                     rows={2}
                     maxLength={4000}
-                    placeholder="Mensagem da direção com detalhes da proposta..."
+                    placeholder={
+                      mailMode === 'notice'
+                        ? 'Escreve o aviso oficial da VDB2 Sports para este treinador...'
+                        : 'Mensagem da direção com detalhes da proposta...'
+                    }
                     value={propBody}
                     onChange={(e) => setPropBody(e.target.value)}
                     className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)]"
                   />
                   <button
                     type="submit"
-                    disabled={busy || !propTeamId}
+                    disabled={busy || (mailMode === 'proposal' && !propTeamId)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--yellow)] px-4 py-2 text-xs font-extrabold text-[var(--on-accent)] hover:brightness-95 disabled:opacity-60 cursor-pointer"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    <span>Enviar proposta para inbox</span>
+                    <span>{mailMode === 'notice' ? 'Enviar Aviso Oficial' : 'Enviar proposta para inbox'}</span>
                   </button>
                 </form>
               )}

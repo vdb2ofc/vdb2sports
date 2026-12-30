@@ -410,7 +410,7 @@
         "email": { "type": "string", "format": "email", "maxLength": 200 },
         "coachEmail": { "type": "string", "maxLength": 160 },
         "nationality": { "type": "string", "maxLength": 80 },
-        "licenseLevel": { "type": "string", "enum": ["Amador", "Licença Nacional", "UEFA B", "UEFA A", "UEFA Pro"] },
+        "licenseLevel": { "type": "string", "enum": ["Amador", "Iniciante", "Profissional", "Mestre"] },
         "experienceYears": { "type": "integer" },
         "preferredPhilosophy": { "type": "string", "enum": ["possession", "gegenpress", "counter", "direct", "wingplay", "catenaccio", "balanced"] },
         "preferredFormation": { "type": "string", "maxLength": 16 },
@@ -437,11 +437,17 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "coachEmail": { "type": "string", "maxLength": 160 },
-        "licenseLevel": { "type": "string", "enum": ["Amador", "Licença Nacional", "UEFA B", "UEFA A", "UEFA Pro"] },
+        "licenseLevel": { "type": "string", "enum": ["Amador", "Iniciante", "Profissional", "Mestre"] },
         "experienceYears": { "type": "integer" },
         "preferredPhilosophy": { "type": "string", "maxLength": 40 },
         "preferredFormation": { "type": "string", "maxLength": 16 },
         "assignedTeamId": { "type": "string", "maxLength": 128 },
+        "photoURL": { "type": "string", "maxLength": 200000 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "workHistory": { "type": "array", "description": "Bounded list of work history items (max 25)." },
+        "followedTeamIds": { "type": "array", "description": "Bounded list of followed team IDs (max 200)." },
+        "followedCoachIds": { "type": "array", "description": "Bounded list of followed coach UIDs (max 100)." },
         "wins": { "type": "integer" },
         "draws": { "type": "integer" },
         "losses": { "type": "integer" },
@@ -459,7 +465,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "coachUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "direction": { "type": "string", "enum": ["inbox", "sent"] },
-        "category": { "type": "string", "enum": ["proposal", "application", "reply", "system"] },
+        "category": { "type": "string", "enum": ["proposal", "application", "reply", "system", "notice"] },
         "fromAddress": { "type": "string", "maxLength": 160 },
         "fromName": { "type": "string", "maxLength": 120 },
         "toAddress": { "type": "string", "maxLength": 160 },
@@ -488,6 +494,31 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["teamId", "tactics", "updatedByUid", "updatedByName", "updatedAt"]
+    },
+    "TeamPhilosophyRecord": {
+      "title": "TeamPhilosophyRecord",
+      "description": "Shared club or national team playing philosophy managed by the principal moderator.",
+      "type": "object",
+      "properties": {
+        "teamId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "philosophy": { "type": "object" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teamId", "philosophy", "updatedByUid", "updatedAt"]
+    },
+    "PublicFollowRecord": {
+      "title": "PublicFollowRecord",
+      "description": "Public non-PII follow relation used for live follower counts on teams, coaches, and profiles.",
+      "type": "object",
+      "properties": {
+        "followerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetKey": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "targetType": { "type": "string", "enum": ["team", "coach", "user"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerUid", "targetKey", "targetType", "targetId", "createdAt"]
     }
   },
   "firestore": {
@@ -562,6 +593,14 @@
     "/team_tactics/{teamDocId}": {
       "schema": { "$ref": "#/entities/TeamTacticsRecord" },
       "description": "Shared custom team tactics editable by the team's assigned approved coach or principal moderator."
+    },
+    "/team_philosophies/{teamDocId}": {
+      "schema": { "$ref": "#/entities/TeamPhilosophyRecord" },
+      "description": "Shared club/selection philosophy editable strictly by the principal moderator."
+    },
+    "/public_follows/{followDocId}": {
+      "schema": { "$ref": "#/entities/PublicFollowRecord" },
+      "description": "Public follow edges keyed by {followerUid}__{targetKey} for accurate follower counts across clubs, nations, coaches, and profiles."
     }
   }
 }

@@ -494,7 +494,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'email', 200)
         && isValidOptionalString(data, 'coachEmail', 160)
         && isValidOptionalString(data, 'nationality', 80)
-        && data.licenseLevel in ['Amador', 'Licença Nacional', 'UEFA B', 'UEFA A', 'UEFA Pro']
+        && data.licenseLevel in ['Amador', 'Iniciante', 'Profissional', 'Mestre']
         && data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 60
         && data.preferredPhilosophy in ['possession', 'gegenpress', 'counter', 'direct', 'wingplay', 'catenaccio', 'balanced']
         && data.preferredFormation is string && data.preferredFormation.size() >= 1 && data.preferredFormation.size() <= 16
@@ -521,17 +521,25 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'coachEmail', 'licenseLevel',
           'experienceYears', 'preferredPhilosophy', 'preferredFormation',
-          'assignedTeamId', 'wins', 'draws', 'losses', 'titles',
+          'assignedTeamId', 'photoURL', 'nationality', 'bio',
+          'workHistory', 'followedTeamIds', 'followedCoachIds',
+          'wins', 'draws', 'losses', 'titles',
           'status', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
         && data.coachEmail is string && data.coachEmail.size() >= 3 && data.coachEmail.size() <= 160
-        && data.licenseLevel in ['Amador', 'Licença Nacional', 'UEFA B', 'UEFA A', 'UEFA Pro']
+        && data.licenseLevel in ['Amador', 'Iniciante', 'Profissional', 'Mestre']
         && data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 60
         && isValidOptionalString(data, 'preferredPhilosophy', 40)
         && isValidOptionalString(data, 'preferredFormation', 16)
         && isValidOptionalString(data, 'assignedTeamId', 128)
+        && isValidOptionalString(data, 'photoURL', 200000)
+        && isValidOptionalString(data, 'nationality', 80)
+        && isValidOptionalString(data, 'bio', 1000)
+        && isValidBoundedMapList(data, 'workHistory', 25)
+        && isValidBoundedStringList(data, 'followedTeamIds', 200)
+        && isValidBoundedStringList(data, 'followedCoachIds', 100)
         && isValidOptionalInt(data, 'wins', 0, 5000)
         && isValidOptionalInt(data, 'draws', 0, 5000)
         && isValidOptionalInt(data, 'losses', 0, 5000)
@@ -555,7 +563,7 @@ service cloud.firestore {
         && data.id is string && data.id == mailId && isValidId(data.id)
         && data.coachUid is string && isValidId(data.coachUid)
         && data.direction in ['inbox', 'sent']
-        && data.category in ['proposal', 'application', 'reply', 'system']
+        && data.category in ['proposal', 'application', 'reply', 'system', 'notice']
         && data.fromAddress is string && data.fromAddress.size() <= 160
         && data.fromName is string && data.fromName.size() <= 120
         && data.toAddress is string && data.toAddress.size() <= 160
@@ -589,6 +597,7 @@ service cloud.firestore {
         && isValidId(userId)
         && isValidCoachApplication(incoming(), userId)
         && incoming().status == 'pending'
+        && incoming().licenseLevel == 'Amador'
         && !('coachEmail' in incoming())
         && !('assignedTeamId' in incoming())
         && !('reviewNote' in incoming())
@@ -610,8 +619,9 @@ service cloud.firestore {
             isOwner(userId)
             && existing().status in ['pending', 'rejected']
             && incoming().status == 'pending'
+            && incoming().licenseLevel == existing().licenseLevel
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'email', 'nationality', 'licenseLevel',
+              'displayName', 'email', 'nationality',
               'experienceYears', 'preferredPhilosophy', 'preferredFormation',
               'bio', 'documents', 'status', 'updatedAt'
             ])
@@ -619,6 +629,7 @@ service cloud.firestore {
           (
             isOwner(userId)
             && existing().status == 'approved'
+            && incoming().licenseLevel == existing().licenseLevel
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'assignedTeamId', 'acceptedOfferId', 'updatedAt'
             ])
@@ -631,7 +642,7 @@ service cloud.firestore {
     // === /coach_directory/{userId} (Non-PII Public Listing of Approved Coaches) ===
     match /coach_directory/{userId} {
       allow get: if isValidId(userId);
-      allow list: if isSignedIn() && resource.data.status == 'approved';
+      allow list: if resource.data.status == 'approved';
       allow create: if isModerator()
         && isValidId(userId)
         && isValidCoachDirectory(incoming(), userId)
@@ -645,9 +656,18 @@ service cloud.firestore {
           isModerator() ||
           (
             isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['assignedTeamId', 'updatedAt'])
-            && exists(/databases/$(database)/documents/coach_applications/$(userId))
-            && get(/databases/$(database)/documents/coach_applications/$(userId)).data.assignedTeamId == incoming().assignedTeamId
+            && incoming().licenseLevel == existing().licenseLevel
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'assignedTeamId', 'photoURL', 'nationality', 'bio',
+              'workHistory', 'followedTeamIds', 'followedCoachIds', 'updatedAt'
+            ])
+            && (
+              !('assignedTeamId' in incoming().diff(existing()).affectedKeys()) ||
+              (
+                exists(/databases/$(database)/documents/coach_applications/$(userId))
+                && get(/databases/$(database)/documents/coach_applications/$(userId)).data.assignedTeamId == incoming().assignedTeamId
+              )
+            )
           )
         );
       allow delete: if isModerator() && isValidId(userId);
@@ -704,6 +724,51 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['tactics', 'updatedByUid', 'updatedByName', 'updatedAt'])
         && (isModerator() || isAssignedCoachForTeam(request.auth.uid, incoming().teamId));
       allow delete: if isModerator() && isValidId(teamDocId);
+    }
+
+    function isValidTeamPhilosophyDoc(data) {
+      return data.keys().hasAll(['teamId', 'philosophy', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['teamId', 'philosophy', 'updatedByUid', 'updatedAt'])
+        && data.teamId is string && data.teamId.size() >= 1 && data.teamId.size() <= 128
+        && data.philosophy is map
+        && data.updatedByUid is string && data.updatedByUid == request.auth.uid && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    // === /team_philosophies/{teamDocId} (Public Read, Moderator-Only Write) ===
+    match /team_philosophies/{teamDocId} {
+      allow get: if isValidId(teamDocId);
+      allow list: if resource.data.teamId is string && resource.data.teamId.size() > 0;
+      allow create, update: if isModerator()
+        && isValidId(teamDocId)
+        && isValidTeamPhilosophyDoc(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isModerator() && isValidId(teamDocId);
+    }
+
+    function isValidPublicFollow(data, followDocId) {
+      return data.keys().hasAll(['followerUid', 'targetKey', 'targetType', 'targetId', 'createdAt'])
+        && data.keys().hasOnly(['followerUid', 'targetKey', 'targetType', 'targetId', 'createdAt'])
+        && data.followerUid is string && data.followerUid == request.auth.uid && isValidId(data.followerUid)
+        && data.targetKey is string && data.targetKey.size() >= 3 && data.targetKey.size() <= 160
+        && data.targetType in ['team', 'coach', 'user']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && followDocId == data.followerUid + '__' + data.targetKey
+        && data.createdAt is timestamp;
+    }
+
+    // === /public_follows/{followDocId} (Non-PII Public Follow Edges for Live Counts) ===
+    match /public_follows/{followDocId} {
+      allow get: if isValidId(followDocId);
+      allow list: if resource.data.targetKey is string && resource.data.targetKey.size() > 0;
+      allow create: if isSignedIn()
+        && isValidId(followDocId)
+        && isValidPublicFollow(incoming(), followDocId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(followDocId)
+        && existing().followerUid == request.auth.uid;
     }
   }
 }

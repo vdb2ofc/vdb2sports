@@ -7,6 +7,7 @@ import {
   Check,
   ExternalLink,
   Eye,
+  Heart,
   Link2,
   MapPin,
   Pencil,
@@ -15,6 +16,7 @@ import {
   Shield,
   Trash2,
   UserCircle2,
+  Users,
 } from 'lucide-react';
 import { CoachApplicationCard } from '../components/CoachApplicationCard';
 import { LogoUploader } from '../components/LogoUploader';
@@ -36,6 +38,7 @@ interface ProfileViewProps {
   onRequireAuth: () => void;
   onOpenCoachMail?: () => void;
   onOpenCoachTactics?: () => void;
+  onOpenCoachProfile?: (coachUid: string) => void;
 }
 
 const LABELS = {
@@ -216,9 +219,19 @@ export function ProfileView({
   onRequireAuth,
   onOpenCoachMail,
   onOpenCoachTactics,
+  onOpenCoachProfile,
 }: ProfileViewProps) {
   const L = LABELS[lang];
-  const { user, userProfile, isModerator, publicMeta, saveProfile } = useAuth();
+  const {
+    user,
+    userProfile,
+    isModerator,
+    publicMeta,
+    followedUserIds,
+    getFollowerCount,
+    toggleFollowEntity,
+    saveProfile,
+  } = useAuth();
 
   const [editing, setEditing] = useState(mode === 'self');
   const [busy, setBusy] = useState(false);
@@ -799,11 +812,54 @@ export function ProfileView({
                   )}
                 </div>
 
-                {formattedUpdated && (
-                  <span className="text-xs font-medium text-[var(--muted)]">
-                    {L.updatedAt} {formattedUpdated}
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  {activeProfile.uid && mode === 'moderator' && user?.uid !== activeProfile.uid && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!user) {
+                          onRequireAuth();
+                          return;
+                        }
+                        try {
+                          await toggleFollowEntity('user', activeProfile.uid);
+                        } catch {
+                          // Optimistic update handled in AuthContext
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                        followedUserIds.includes(activeProfile.uid)
+                          ? 'border-[var(--orange)] bg-[var(--tint2)] text-[var(--orange-ink)]'
+                          : 'border-[var(--line)] bg-[var(--bg)] text-[var(--ink)] hover:border-[var(--orange)]'
+                      }`}
+                    >
+                      <Heart
+                        className={`h-3.5 w-3.5 ${
+                          followedUserIds.includes(activeProfile.uid) ? 'fill-current' : ''
+                        }`}
+                      />
+                      <span>
+                        {followedUserIds.includes(activeProfile.uid)
+                          ? lang === 'en'
+                            ? 'Following'
+                            : lang === 'es'
+                              ? 'Siguiendo'
+                              : 'A seguir'
+                          : lang === 'en'
+                            ? 'Follow'
+                            : 'Seguir'}
+                      </span>
+                      <span className="font-mono-num">
+                        {getFollowerCount('user', activeProfile.uid)}
+                      </span>
+                    </button>
+                  )}
+                  {formattedUpdated && (
+                    <span className="text-xs font-medium text-[var(--muted)]">
+                      {L.updatedAt} {formattedUpdated}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
@@ -823,6 +879,23 @@ export function ProfileView({
               </div>
 
               <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-[var(--muted)]">
+                {activeProfile.uid && (
+                  <span className="inline-flex items-center gap-1 font-bold text-[var(--ink)]">
+                    <Users className="h-3.5 w-3.5 text-[var(--orange)]" />
+                    <span className="font-mono-num">
+                      {getFollowerCount('user', activeProfile.uid)}
+                    </span>
+                    <span>
+                      {getFollowerCount('user', activeProfile.uid) === 1
+                        ? lang === 'en'
+                          ? 'follower'
+                          : 'seguidor'
+                        : lang === 'en'
+                          ? 'followers'
+                          : 'seguidores'}
+                    </span>
+                  </span>
+                )}
                 {activeProfile.handle && <span>{activeProfile.handle}</span>}
                 {activeProfile.specialty && (
                   <span className="font-semibold text-[var(--ink)]">
@@ -928,6 +1001,9 @@ export function ProfileView({
           teams={teams}
           onOpenCoachMail={onOpenCoachMail ?? (() => {})}
           onOpenCoachTactics={onOpenCoachTactics ?? (() => {})}
+          onOpenCoachProfile={
+            onOpenCoachProfile ? () => onOpenCoachProfile(user.uid) : undefined
+          }
         />
       )}
     </div>

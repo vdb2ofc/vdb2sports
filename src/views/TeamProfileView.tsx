@@ -18,12 +18,22 @@ import { textOn } from '../data/engine';
 import { computeTeamCareerStats } from '../data/teamStats';
 import { TRANSLATIONS } from '../i18n/translations';
 import { useAuth } from '../lib/AuthContext';
+import { saveTeamPhilosophyToCloud } from '../lib/coachSync';
 import {
   getEffectiveClubPhilosophy,
   PHILOSOPHY_LABELS,
 } from '../simulation/clubPhilosophy';
-import type { HonourItem, Lang, SquadMember, Team, UniverseData } from '../types/sports';
+import type {
+  ClubPhilosophy,
+  CoachDirectoryEntry,
+  HonourItem,
+  Lang,
+  SquadMember,
+  Team,
+  UniverseData,
+} from '../types/sports';
 import { TeamBadge } from '../components/Badges';
+import { ClubPhilosophyEditor } from '../components/ClubPhilosophyEditor';
 import { LogoUploader } from '../components/LogoUploader';
 import { MatchCard } from '../components/MatchCard';
 
@@ -33,9 +43,12 @@ interface TeamProfileViewProps {
   universe: UniverseData;
   team: Team;
   lang: Lang;
+  coachesDirectory?: CoachDirectoryEntry[];
   onBack: () => void;
   onSelectTeam: (teamId: string) => void;
   onSelectComp: (compId: string) => void;
+  onSelectCoach?: (coachUid: string) => void;
+  onOpenTacticsStudio?: (teamId: string) => void;
   onEditMatch?: (compId: string, year: number, matchId: string) => void;
   onUpdateUniverse?: (next: UniverseData) => void;
   onRequireAuth: () => void;
@@ -246,22 +259,31 @@ export function TeamProfileView({
   universe,
   team,
   lang,
+  coachesDirectory = [],
   onBack,
   onSelectTeam,
   onSelectComp,
+  onSelectCoach,
+  onOpenTacticsStudio,
   onEditMatch,
   onUpdateUniverse,
   onRequireAuth,
 }: TeamProfileViewProps) {
   const C = COPY[lang];
   const L = TRANSLATIONS[lang];
-  const { user, followedTeamIds, toggleFollowTeam } = useAuth();
+  const { user, followedTeamIds, toggleFollowTeam, getFollowerCount } = useAuth();
 
   const [tab, setTab] = useState<ProfileTab>('overview');
   const [matchFilter, setMatchFilter] = useState<'all' | 'played' | 'upcoming'>('all');
   const [editOpen, setEditOpen] = useState(false);
 
   const isFollowing = followedTeamIds.includes(team.id);
+  const followerCount = getFollowerCount('team', team.id);
+  const linkedCoach = useMemo(
+    () => coachesDirectory.find((c) => c.assignedTeamId === team.id) ?? null,
+    [coachesDirectory, team.id]
+  );
+  const activeCoachName = linkedCoach?.displayName || team.coach;
   const stats = useMemo(() => computeTeamCareerStats(universe, team), [universe, team]);
   const primaryBg = team.c1 || '#FFC72C';
   const secondaryBg = team.c2 || '#FFFFFF';
@@ -367,6 +389,13 @@ export function TeamProfileView({
     };
 
     if (!onUpdateUniverse) return;
+    if (updatedTeam.philosophy && user) {
+      saveTeamPhilosophyToCloud({
+        teamId: updatedTeam.id,
+        philosophy: updatedTeam.philosophy as ClubPhilosophy,
+        updatedByUid: user.uid,
+      }).catch(() => {});
+    }
     onUpdateUniverse({
       ...universe,
       updatedAt: new Date().toISOString(),
@@ -407,7 +436,21 @@ export function TeamProfileView({
           >
             <Heart className={`h-3.5 w-3.5 ${isFollowing ? 'fill-current' : ''}`} />
             <span>{isFollowing ? C.following : C.follow}</span>
+            <span className="ml-0.5 rounded bg-black/5 px-1.5 py-0.5 font-mono-num text-[11px] font-extrabold dark:bg-white/10">
+              {followerCount}
+            </span>
           </button>
+
+          {onOpenTacticsStudio && (
+            <button
+              type="button"
+              onClick={() => onOpenTacticsStudio(team.id)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Compass className="h-3.5 w-3.5 text-[var(--orange)]" />
+              <span>Tática & Filosofia</span>
+            </button>
+          )}
 
           {onUpdateUniverse && (
             <button
@@ -461,14 +504,33 @@ export function TeamProfileView({
                   <span>{team.city}</span>
                 </span>
               )}
-              {team.coach && (
-                <span className="inline-flex items-center gap-1">
-                  <User className="h-3.5 w-3.5" />
-                  <span>
-                    {C.coach}: {team.coach}
+              {activeCoachName && (
+                linkedCoach && onSelectCoach ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectCoach(linkedCoach.uid)}
+                    className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-2 hover:opacity-100 cursor-pointer"
+                  >
+                    <User className="h-3.5 w-3.5" />
+                    <span>
+                      {C.coach}: {activeCoachName} ({linkedCoach.licenseLevel})
+                    </span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1">
+                    <User className="h-3.5 w-3.5" />
+                    <span>
+                      {C.coach}: {activeCoachName}
+                    </span>
                   </span>
-                </span>
+                )
               )}
+              <span className="inline-flex items-center gap-1">
+                <Heart className="h-3.5 w-3.5" />
+                <span className="font-mono-num">
+                  {followerCount} {followerCount === 1 ? 'seguidor' : 'seguidores'}
+                </span>
+              </span>
               {team.stadium && (
                 <span className="inline-flex items-center gap-1">
                   <Shield className="h-3.5 w-3.5" />
@@ -707,16 +769,27 @@ export function TeamProfileView({
               </section>
 
               <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-3">
-                <h2 className="inline-flex items-center gap-2 font-display text-lg font-extrabold text-[var(--ink)]">
-                  <Compass className="h-4 w-4 text-[var(--orange)]" />
-                  <span>
-                    {lang === 'en'
-                      ? 'Playing Philosophy'
-                      : lang === 'es'
-                        ? 'Filosofía de Juego'
-                        : 'Filosofia de Jogo'}
-                  </span>
-                </h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="inline-flex items-center gap-2 font-display text-lg font-extrabold text-[var(--ink)]">
+                    <Compass className="h-4 w-4 text-[var(--orange)]" />
+                    <span>
+                      {lang === 'en'
+                        ? 'Playing Philosophy'
+                        : lang === 'es'
+                          ? 'Filosofía de Juego'
+                          : 'Filosofia de Jogo'}
+                    </span>
+                  </h2>
+                  {onOpenTacticsStudio && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTacticsStudio(team.id)}
+                      className="text-xs font-bold text-[var(--orange-ink)] hover:underline cursor-pointer"
+                    >
+                      Editar
+                    </button>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
                   <span className="rounded-lg bg-[var(--tint2)] px-2.5 py-1 text-[var(--orange-ink)]">
                     {PL[philosophy.style].label}
@@ -1151,6 +1224,13 @@ export function TeamProfileView({
                     className="rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)]"
                   />
                 </label>
+
+                <ClubPhilosophyEditor
+                  team={draft}
+                  lang={lang}
+                  value={draft.philosophy}
+                  onChange={(philosophy) => setDraft({ ...draft, philosophy })}
+                />
               </section>
 
               {/* Stadium */}

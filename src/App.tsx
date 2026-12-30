@@ -16,9 +16,22 @@ import {
 import { TRANSLATIONS } from './i18n/translations';
 import { useAuth } from './lib/AuthContext';
 import { loadPublicWorld, PRINCIPAL_MODERATOR_EMAIL } from './lib/cloudSync';
-import { fetchAllTeamTacticsOverrides } from './lib/coachSync';
-import type { Lang, TeamTactics, Theme, UniverseData } from './types/sports';
+import {
+  fetchAllTeamPhilosophies,
+  fetchAllTeamTacticsOverrides,
+  fetchApprovedCoachesDirectory,
+} from './lib/coachSync';
+import { syncUniverseToGitHub } from './lib/githubSync';
+import type {
+  ClubPhilosophy,
+  CoachDirectoryEntry,
+  Lang,
+  TeamTactics,
+  Theme,
+  UniverseData,
+} from './types/sports';
 import { CoachMailView } from './views/CoachMailView';
+import { CoachProfileView } from './views/CoachProfileView';
 import { CoachTacticsView } from './views/CoachTacticsView';
 import { CompetitionDetailView } from './views/CompetitionDetailView';
 import { CompetitionsView } from './views/CompetitionsView';
@@ -88,8 +101,12 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
   const [view, setView] = useState<string>(() => getHashView());
   const [accountOpen, setAccountOpen] = useState(false);
+  const [coachesDirectory, setCoachesDirectory] = useState<CoachDirectoryEntry[]>([]);
+  const [tacticsTargetTeamId, setTacticsTargetTeamId] = useState<string | null>(null);
   const publicSyncRanRef = useRef(false);
   const tacticsOverridesRef = useRef<Record<string, TeamTactics>>({});
+  const philosophiesRef = useRef<Record<string, ClubPhilosophy>>({});
+  const ghSyncTimerRef = useRef<number | null>(null);
 
   const [managerTarget, setManagerTarget] = useState<{
     subTab: ManagerSubTab;
@@ -134,20 +151,56 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const applyTacticsOverrides = (
+  useEffect(() => {
+    return () => {
+      if (ghSyncTimerRef.current !== null) {
+        window.clearTimeout(ghSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  const applyCloudOverlays = (
     data: UniverseData,
-    overrides: Record<string, TeamTactics>
+    tacticsMap: Record<string, TeamTactics>,
+    philMap: Record<string, ClubPhilosophy>,
+    coaches: CoachDirectoryEntry[]
   ): UniverseData => {
-    const keys = Object.keys(overrides);
-    if (keys.length === 0) return data;
+    const coachByTeam = new Map<string, string>();
+    coaches.forEach((c) => {
+      if (c.assignedTeamId) {
+        coachByTeam.set(c.assignedTeamId, c.displayName);
+      }
+    });
+
     let changed = false;
     const teams = data.teams.map((t) => {
-      const ov = overrides[t.id];
-      if (!ov) return t;
+      const ov = tacticsMap[t.id];
+      const ph = philMap[t.id];
+      const assignedCoach = coachByTeam.get(t.id);
+      if (!ov && !ph && (!assignedCoach || t.coach === assignedCoach)) {
+        return t;
+      }
       changed = true;
-      return { ...t, tactics: ov };
+      return {
+        ...t,
+        ...(ov ? { tactics: ov } : {}),
+        ...(ph ? { philosophy: ph } : {}),
+        ...(assignedCoach ? { coach: assignedCoach } : {}),
+      };
     });
     return changed ? { ...data, teams } : data;
+  };
+
+  const refreshCoachesDirectory = async () => {
+    try {
+      const list = await fetchApprovedCoachesDirectory();
+      setCoachesDirectory(list);
+      setUniverse((prev) =>
+        applyCloudOverlays(prev, tacticsOverridesRef.current, philosophiesRef.current, list)
+      );
+    } catch {
+      // Ignore transient offline failures
+    }
   };
 
   useEffect(() => {
@@ -155,6 +208,8 @@ export default function App() {
     publicSyncRanRef.current = true;
     let active = true;
     const baseline = universe;
+    let loadedCoaches: CoachDirectoryEntry[] = [];
+
     loadPublicWorld(baseline)
       .then((pub) => {
         if (!active || !pub || pub.teams.length === 0) return;
@@ -162,7 +217,12 @@ export default function App() {
         const localTs = baseline.updatedAt ? Date.parse(baseline.updatedAt) : NaN;
         if (Number.isFinite(pubTs) && (!Number.isFinite(localTs) || pubTs > localTs)) {
           const cleaned = reconcileGroupsWithFormat(deduplicateTeams(pub).data).data;
-          const merged = applyTacticsOverrides(cleaned, tacticsOverridesRef.current);
+          const merged = applyCloudOverlays(
+            cleaned,
+            tacticsOverridesRef.current,
+            philosophiesRef.current,
+            loadedCoaches
+          );
           setUniverse(merged);
           saveUniverse(merged, true);
         }
@@ -171,28 +231,76 @@ export default function App() {
         // Ignore public sync failures when offline or before first publish
       });
 
-    fetchAllTeamTacticsOverrides()
-      .then((overrides) => {
-        if (!active || Object.keys(overrides).length === 0) return;
-        tacticsOverridesRef.current = overrides;
-        setUniverse((prev) => {
-          const merged = applyTacticsOverrides(prev, overrides);
-          if (merged !== prev) saveUniverse(merged, true);
-          return merged;
-        });
-      })
-      .catch(() => {
-        // Ignore if offline or before first tactics save
+    Promise.allSettled([
+      fetchAllTeamTacticsOverrides(),
+      fetchAllTeamPhilosophies(),
+      fetchApprovedCoachesDirectory(),
+    ]).then(([tacticsRes, philRes, coachesRes]) => {
+      if (!active) return;
+      if (tacticsRes.status === 'fulfilled') {
+        tacticsOverridesRef.current = tacticsRes.value;
+      }
+      if (philRes.status === 'fulfilled') {
+        philosophiesRef.current = philRes.value;
+      }
+      if (coachesRes.status === 'fulfilled') {
+        loadedCoaches = coachesRes.value;
+        setCoachesDirectory(loadedCoaches);
+      }
+      setUniverse((prev) => {
+        const merged = applyCloudOverlays(
+          prev,
+          tacticsOverridesRef.current,
+          philosophiesRef.current,
+          loadedCoaches
+        );
+        if (merged !== prev) saveUniverse(merged, true);
+        return merged;
       });
+    });
 
     return () => {
       active = false;
     };
   }, []);
 
+  const scheduleGitHubSync = (next: UniverseData) => {
+    if (!isModerator || !user) return;
+    if (ghSyncTimerRef.current !== null) {
+      window.clearTimeout(ghSyncTimerRef.current);
+    }
+    ghSyncTimerRef.current = window.setTimeout(() => {
+      ghSyncTimerRef.current = null;
+      syncUniverseToGitHub(user, next, `Atualização VDB2 Sports (${new Date().toISOString()})`).catch(
+        () => {
+          // Best-effort silent background sync; server responds honestly if GITHUB_TOKEN is missing
+        }
+      );
+    }, 2500);
+  };
+
   const handleUpdateUniverse = (next: UniverseData, preserveTimestamp = false) => {
     setUniverse(next);
     saveUniverse(next, preserveTimestamp);
+    if (!preserveTimestamp) {
+      scheduleGitHubSync(next);
+    }
+  };
+
+  const handleCoachAssigned = (teamId: string, coachName: string) => {
+    setUniverse((prev) => {
+      const next: UniverseData = {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        teams: prev.teams.map((t) => (t.id === teamId ? { ...t, coach: coachName } : t)),
+      };
+      saveUniverse(next, true);
+      if (isModerator) {
+        scheduleGitHubSync(next);
+      }
+      return next;
+    });
+    void refreshCoachesDirectory();
   };
 
   const navigate = (nextView: string) => {
@@ -207,6 +315,16 @@ export default function App() {
 
   const openTeamProfile = (teamId: string) => {
     navigate(`equipa:${encodeURIComponent(teamId)}`);
+  };
+
+  const openCoachProfile = (coachUid: string) => {
+    void refreshCoachesDirectory();
+    navigate(`treinador-perfil:${encodeURIComponent(coachUid)}`);
+  };
+
+  const openTacticsStudio = (teamId?: string) => {
+    setTacticsTargetTeamId(teamId ?? null);
+    navigate('taticas');
   };
 
   const openManager = (
@@ -229,7 +347,18 @@ export default function App() {
   const currentTeam = currentTeamId
     ? universe.teams.find((t) => t.id === currentTeamId) ?? null
     : null;
-  const currentComp = !currentTeam ? universe.competitions.find((c) => c.id === view) ?? null : null;
+
+  const currentCoachUid = view.startsWith('treinador-perfil:')
+    ? decodeURIComponent(view.slice('treinador-perfil:'.length))
+    : null;
+  const currentCoach = currentCoachUid
+    ? coachesDirectory.find((c) => c.uid === currentCoachUid) ?? null
+    : null;
+
+  const currentComp =
+    !currentTeam && !currentCoach
+      ? universe.competitions.find((c) => c.id === view) ?? null
+      : null;
 
   const activeSection: NavSection =
     view === 'direto'
@@ -242,7 +371,7 @@ export default function App() {
             ? 'taticas'
             : view === 'gerir'
               ? 'gerir'
-              : view === 'clubes' || Boolean(currentTeam)
+              : view === 'clubes' || Boolean(currentTeam) || Boolean(currentCoach)
                 ? 'clubes'
                 : view === 'competicoes' || currentComp
                   ? 'competicoes'
@@ -277,28 +406,46 @@ export default function App() {
             onBack={() => navigate('inicio')}
             onRequireAuth={() => setAccountOpen(true)}
             onOpenCoachMail={() => navigate('treinador')}
-            onOpenCoachTactics={() => navigate('taticas')}
+            onOpenCoachTactics={() => openTacticsStudio()}
+            onOpenCoachProfile={openCoachProfile}
           />
         ) : view === 'treinador' ? (
           <CoachMailView
             universe={universe}
             lang={lang}
             onBackToProfile={() => navigate('perfil')}
-            onOpenTactics={() => navigate('taticas')}
+            onOpenTactics={() => openTacticsStudio()}
+            onOpenCoachProfile={openCoachProfile}
+            onCoachAssigned={handleCoachAssigned}
             onRequireAuth={() => setAccountOpen(true)}
           />
         ) : view === 'taticas' ? (
           <CoachTacticsView
             universe={universe}
             lang={lang}
+            initialTeamId={tacticsTargetTeamId}
             onUpdateUniverse={(next) => {
               next.teams.forEach((t) => {
                 if (t.tactics) tacticsOverridesRef.current[t.id] = t.tactics;
+                if (t.philosophy) philosophiesRef.current[t.id] = t.philosophy;
               });
               handleUpdateUniverse(next);
             }}
             onOpenMail={() => navigate('treinador')}
             onBackToProfile={() => navigate('perfil')}
+            onRequireAuth={() => setAccountOpen(true)}
+          />
+        ) : currentCoach ? (
+          <CoachProfileView
+            coach={currentCoach}
+            universe={universe}
+            coachesDirectory={coachesDirectory}
+            lang={lang}
+            onBack={() => navigate('clubes')}
+            onSelectTeam={openTeamProfile}
+            onSelectCoach={openCoachProfile}
+            onOpenMail={() => navigate('treinador')}
+            onOpenTactics={(teamId) => openTacticsStudio(teamId)}
             onRequireAuth={() => setAccountOpen(true)}
           />
         ) : view === 'moderador' ? (
@@ -313,15 +460,27 @@ export default function App() {
             universe={universe}
             team={currentTeam}
             lang={lang}
+            coachesDirectory={coachesDirectory}
             onBack={() => navigate('clubes')}
             onSelectTeam={openTeamProfile}
             onSelectComp={(compId) => navigate(compId)}
+            onSelectCoach={openCoachProfile}
+            onOpenTacticsStudio={isModerator ? openTacticsStudio : undefined}
             onEditMatch={
               isModerator
                 ? (compId, year, matchId) => openManager('matches', compId, year, matchId)
                 : undefined
             }
-            onUpdateUniverse={isModerator ? handleUpdateUniverse : undefined}
+            onUpdateUniverse={
+              isModerator
+                ? (next) => {
+                    next.teams.forEach((t) => {
+                      if (t.philosophy) philosophiesRef.current[t.id] = t.philosophy;
+                    });
+                    handleUpdateUniverse(next);
+                  }
+                : undefined
+            }
             onRequireAuth={() => setAccountOpen(true)}
           />
         ) : currentComp ? (
@@ -350,7 +509,9 @@ export default function App() {
           <TeamsDirectoryView
             universe={universe}
             lang={lang}
+            coachesDirectory={coachesDirectory}
             onSelectTeam={openTeamProfile}
+            onSelectCoach={openCoachProfile}
             onOpenTeamManager={isModerator ? () => openManager('teams') : undefined}
             onRequireAuth={() => setAccountOpen(true)}
           />
@@ -377,10 +538,17 @@ export default function App() {
               initialCompId={managerTarget.compId}
               initialYear={managerTarget.year}
               initialMatchId={managerTarget.matchId}
-              onUpdateUniverse={handleUpdateUniverse}
+              onUpdateUniverse={(next) => {
+                next.teams.forEach((t) => {
+                  if (t.philosophy) philosophiesRef.current[t.id] = t.philosophy;
+                });
+                handleUpdateUniverse(next);
+              }}
               onClearInitialMatch={() =>
                 setManagerTarget((prev) => ({ ...prev, matchId: null }))
               }
+              onOpenTacticsStudio={openTacticsStudio}
+              onDirectoryChanged={() => void refreshCoachesDirectory()}
             />
           ) : (
             <section className="mx-auto max-w-lg rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-8 text-center space-y-4">

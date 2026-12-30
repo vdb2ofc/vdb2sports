@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'child_process';
 import express from 'express';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -62,8 +63,51 @@ function sendJson(ws: WebSocket, payload: Record<string, unknown>): void {
   }
 }
 
+const MODERATOR_EMAIL = 'vdb2sports1@gmail.com';
+const GITHUB_REPO_RE = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
+const GITHUB_BRANCH_RE = /^[a-zA-Z0-9_.\-/]{1,80}$/;
+const GITHUB_SNAPSHOT_PATH = 'public/assets/aistudio/universe_3ab3e465.json';
+
+function readFirebaseApiKey(): string | null {
+  try {
+    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    const raw = fs.readFileSync(cfgPath, 'utf8');
+    const parsed = JSON.parse(raw) as { apiKey?: string };
+    return typeof parsed.apiKey === 'string' && parsed.apiKey.length > 10 ? parsed.apiKey : null;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyPrincipalModeratorToken(authHeader?: string): Promise<boolean> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken || idToken.length < 40 || idToken.length > 8192) return false;
+  const apiKey = readFirebaseApiKey();
+  if (!apiKey) return false;
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!res.ok) return false;
+    const data = (await res.json()) as {
+      users?: Array<{ email?: string; emailVerified?: boolean }>;
+    };
+    const u = data.users?.[0];
+    return Boolean(u && u.email?.toLowerCase() === MODERATOR_EMAIL && u.emailVerified === true);
+  } catch {
+    return false;
+  }
+}
+
 async function startServer() {
   const app = express();
+  app.use(express.json({ limit: '6mb' }));
 
   // Relay health endpoint so the client knows if automatic server-side RTMP streaming is available
   app.get('/api/stream/health', (_req, res) => {
@@ -73,6 +117,115 @@ async function startServer() {
       activeStreams,
       maxConcurrentStreams: MAX_CONCURRENT_STREAMS,
     });
+  });
+
+  // Server-side GitHub auto-sync (only principal moderator verified via Firebase ID token)
+  app.post('/api/github-sync', async (req, res) => {
+    const isMod = await verifyPrincipalModeratorToken(req.headers.authorization);
+    if (!isMod) {
+      res.status(403).json({
+        ok: false,
+        configured: true,
+        message: 'Apenas o Moderador Principal verificado pode sincronizar com o GitHub.',
+      });
+      return;
+    }
+
+    const token = (process.env.GITHUB_TOKEN || '').trim();
+    const repo = (process.env.GITHUB_REPO || 'vdb2ofc/vdb2sports').trim();
+    const branch = (process.env.GITHUB_BRANCH || 'main').trim();
+
+    if (!token) {
+      res.json({
+        ok: false,
+        configured: false,
+        message: 'Segredo GITHUB_TOKEN ainda não configurado no servidor.',
+      });
+      return;
+    }
+
+    if (!GITHUB_REPO_RE.test(repo) || !GITHUB_BRANCH_RE.test(branch)) {
+      res.status(400).json({
+        ok: false,
+        configured: true,
+        message: 'Configuração GITHUB_REPO ou GITHUB_BRANCH inválida.',
+      });
+      return;
+    }
+
+    const body = req.body as { universe?: unknown; message?: unknown };
+    if (!body || typeof body.universe !== 'object' || body.universe === null) {
+      res.status(400).json({
+        ok: false,
+        configured: true,
+        message: 'Dados do universo inválidos.',
+      });
+      return;
+    }
+
+    const commitMsg =
+      typeof body.message === 'string' && body.message.trim().length > 0
+        ? body.message.trim().slice(0, 120)
+        : 'Atualização oficial VDB2 Sports';
+
+    const apiUrl = `https://api.github.com/repos/${repo}/contents/${GITHUB_SNAPSHOT_PATH}`;
+    const ghHeaders = {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'VDB2-Sports-Sync',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+
+    try {
+      let existingSha: string | undefined;
+      const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
+        headers: ghHeaders,
+      });
+      if (getRes.ok) {
+        const existing = (await getRes.json()) as { sha?: string };
+        existingSha = existing.sha;
+      }
+
+      const contentBase64 = Buffer.from(JSON.stringify(body.universe, null, 2), 'utf8').toString(
+        'base64'
+      );
+      const putRes = await fetch(apiUrl, {
+        method: 'PUT',
+        headers: { ...ghHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: commitMsg,
+          content: contentBase64,
+          branch,
+          ...(existingSha ? { sha: existingSha } : {}),
+        }),
+      });
+
+      if (!putRes.ok) {
+        res.status(502).json({
+          ok: false,
+          configured: true,
+          message: `GitHub recusou a atualização (HTTP ${putRes.status}). Verifica as permissões do GITHUB_TOKEN.`,
+        });
+        return;
+      }
+
+      const result = (await putRes.json()) as {
+        commit?: { sha?: string; html_url?: string };
+      };
+      res.json({
+        ok: true,
+        configured: true,
+        sha: result.commit?.sha,
+        commitUrl: result.commit?.html_url,
+        message: 'Alterações guardadas automaticamente no GitHub.',
+      });
+    } catch {
+      res.status(502).json({
+        ok: false,
+        configured: true,
+        message: 'Falha ao comunicar com a API do GitHub.',
+      });
+    }
   });
 
   if (!isProd) {

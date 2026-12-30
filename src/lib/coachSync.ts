@@ -12,8 +12,13 @@ import {
   where,
   type DocumentData,
 } from 'firebase/firestore';
-import { buildCoachEmailAddress } from '../simulation/clubPhilosophy';
+import {
+  buildCoachEmailAddress,
+  normalizeLicenseLevel,
+  VDB2_OFFICIAL_EMAIL,
+} from '../simulation/clubPhilosophy';
 import type {
+  ClubPhilosophy,
   CoachApplication,
   CoachDirectoryEntry,
   CoachDocument,
@@ -26,6 +31,7 @@ import type {
   FormationId,
   PhilosophyStyle,
   TeamTactics,
+  WorkHistoryItem,
 } from '../types/sports';
 import { toSafeDocId } from './cloudSync';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -81,7 +87,7 @@ function mapCoachApp(data: DocumentData, fallbackUid: string): CoachApplication 
     email: typeof data.email === 'string' ? data.email : undefined,
     coachEmail: typeof data.coachEmail === 'string' ? data.coachEmail : undefined,
     nationality: typeof data.nationality === 'string' ? data.nationality : '',
-    licenseLevel: (data.licenseLevel as CoachLicenseLevel) ?? 'Amador',
+    licenseLevel: normalizeLicenseLevel(data.licenseLevel),
     experienceYears: Number(data.experienceYears ?? 0),
     preferredPhilosophy: (data.preferredPhilosophy as PhilosophyStyle) ?? 'balanced',
     preferredFormation: (data.preferredFormation as FormationId) ?? '2-2-2',
@@ -134,7 +140,6 @@ export async function submitCoachApplication(params: {
   displayName: string;
   email?: string;
   nationality: string;
-  licenseLevel: CoachLicenseLevel;
   experienceYears: number;
   preferredPhilosophy: PhilosophyStyle;
   preferredFormation: FormationId;
@@ -149,7 +154,6 @@ export async function submitCoachApplication(params: {
   const baseData: DocumentData = {
     displayName: params.displayName.trim().slice(0, 100) || 'Treinador',
     nationality: params.nationality.trim().slice(0, 80),
-    licenseLevel: params.licenseLevel,
     experienceYears: Math.max(0, Math.min(60, Math.round(params.experienceYears || 0))),
     preferredPhilosophy: params.preferredPhilosophy,
     preferredFormation: params.preferredFormation,
@@ -159,17 +163,20 @@ export async function submitCoachApplication(params: {
     updatedAt: serverTimestamp(),
   };
 
+  let keptLicense: CoachLicenseLevel = 'Amador';
   try {
     const existing = await getDoc(ref);
     if (!existing.exists()) {
       const createPayload: DocumentData = {
         uid: safeUid,
         ...baseData,
+        licenseLevel: 'Amador',
         ...(params.email ? { email: params.email.trim().slice(0, 200) } : {}),
         createdAt: serverTimestamp(),
       };
       await setDoc(ref, createPayload);
     } else {
+      keptLicense = normalizeLicenseLevel(existing.data()?.licenseLevel);
       await updateDoc(ref, {
         ...baseData,
         ...(params.email ? { email: params.email.trim().slice(0, 200) } : {}),
@@ -184,7 +191,7 @@ export async function submitCoachApplication(params: {
     displayName: baseData.displayName,
     email: params.email,
     nationality: baseData.nationality,
-    licenseLevel: baseData.licenseLevel,
+    licenseLevel: keptLicense,
     experienceYears: baseData.experienceYears,
     preferredPhilosophy: baseData.preferredPhilosophy,
     preferredFormation: baseData.preferredFormation,
@@ -199,6 +206,7 @@ export async function reviewCoachApplication(params: {
   app: CoachApplication;
   decision: 'approved' | 'rejected';
   reviewNote: string;
+  licenseLevel?: CoachLicenseLevel;
   assignedTeamId?: string;
   customCoachEmail?: string;
   wins?: number;
@@ -208,6 +216,7 @@ export async function reviewCoachApplication(params: {
 }): Promise<CoachApplication> {
   const safeUid = toSafeDocId(params.app.uid);
   const appPath = `coach_applications/${safeUid}`;
+  const finalLicense = normalizeLicenseLevel(params.licenseLevel ?? params.app.licenseLevel);
   const coachEmail =
     params.decision === 'approved'
       ? (params.customCoachEmail?.trim() ||
@@ -218,6 +227,7 @@ export async function reviewCoachApplication(params: {
 
   const updateData: DocumentData = {
     status: params.decision,
+    licenseLevel: finalLicense,
     reviewNote: params.reviewNote.trim().slice(0, 500),
     wins: Math.max(0, Math.min(5000, Math.round(params.wins ?? params.app.wins ?? 0))),
     draws: Math.max(0, Math.min(5000, Math.round(params.draws ?? params.app.draws ?? 0))),
@@ -236,18 +246,20 @@ export async function reviewCoachApplication(params: {
     handleFirestoreError(error, OperationType.UPDATE, appPath);
   }
 
-  // Keep non-PII public coach directory synchronized
+  // Keep non-PII public coach directory synchronized (preserving profile photo / followed lists if present)
   const dirRef = doc(db, 'coach_directory', safeUid);
   if (params.decision === 'approved') {
     const dirPayload: DocumentData = {
       uid: safeUid,
       displayName: params.app.displayName.slice(0, 100),
       coachEmail: coachEmail || buildCoachEmailAddress(params.app.displayName, safeUid),
-      licenseLevel: params.app.licenseLevel,
+      licenseLevel: finalLicense,
       experienceYears: Math.max(0, Math.min(60, Math.round(params.app.experienceYears || 0))),
       preferredPhilosophy: params.app.preferredPhilosophy,
       preferredFormation: params.app.preferredFormation,
       assignedTeamId: (params.assignedTeamId ?? params.app.assignedTeamId ?? '').slice(0, 128),
+      nationality: (params.app.nationality || '').slice(0, 80),
+      bio: (params.app.bio || '').slice(0, 1000),
       wins: updateData.wins,
       draws: updateData.draws,
       losses: updateData.losses,
@@ -256,7 +268,7 @@ export async function reviewCoachApplication(params: {
       updatedAt: serverTimestamp(),
     };
     try {
-      await setDoc(dirRef, dirPayload);
+      await setDoc(dirRef, dirPayload, { merge: true });
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `coach_directory/${safeUid}`);
     }
@@ -267,19 +279,19 @@ export async function reviewCoachApplication(params: {
         coachUid: safeUid,
         direction: 'inbox',
         category: 'system',
-        fromAddress: 'direcao@vdb2sports.pt',
-        fromName: 'VDB2 Sports · Credenciação',
+        fromAddress: VDB2_OFFICIAL_EMAIL,
+        fromName: 'VDB2 Sports · Oficial',
         toAddress: dirPayload.coachEmail,
         toName: params.app.displayName,
         subject: 'Conta de Treinador Aprovada!',
         body:
           `Parabéns ${params.app.displayName}!\n\n` +
-          `A equipa VDB2 Sports analisou os seus documentos e aprovou oficialmente a sua licença de treinador (${params.app.licenseLevel}).\n\n` +
+          `A equipa VDB2 Sports analisou os seus documentos e aprovou oficialmente a sua licença de treinador (${finalLicense}).\n\n` +
           `O seu email oficial de treinador está agora ativo:\n${dirPayload.coachEmail}\n\n` +
           (params.reviewNote.trim() ? `Nota do Moderador:\n${params.reviewNote.trim()}\n\n` : '') +
           `A partir de agora pode:\n` +
           `• Enviar candidaturas por email a qualquer clube ou seleção\n` +
-          `• Receber propostas oficiais diretamente na sua caixa de entrada\n` +
+          `• Receber propostas e avisos oficiais diretamente na sua caixa de entrada\n` +
           `• Personalizar integralmente as táticas e posicionamentos da sua equipa!`,
         decision: 'none',
         sentByModerator: true,
@@ -296,6 +308,7 @@ export async function reviewCoachApplication(params: {
   return {
     ...params.app,
     status: params.decision,
+    licenseLevel: finalLicense,
     reviewNote: updateData.reviewNote,
     coachEmail: coachEmail || undefined,
     assignedTeamId: params.assignedTeamId !== undefined ? params.assignedTeamId : params.app.assignedTeamId,
@@ -374,6 +387,32 @@ export async function declineJobOfferAsCoach(mailId: string): Promise<void> {
   }
 }
 
+export async function syncCoachPublicProfileExtras(
+  uid: string,
+  patch: {
+    photoURL?: string;
+    nationality?: string;
+    bio?: string;
+    workHistory?: WorkHistoryItem[];
+    followedTeamIds?: string[];
+    followedCoachIds?: string[];
+  }
+): Promise<void> {
+  const safeUid = toSafeDocId(uid);
+  const updateData: DocumentData = { updatedAt: serverTimestamp() };
+  if (patch.photoURL !== undefined) updateData.photoURL = patch.photoURL.slice(0, 195_000);
+  if (patch.nationality !== undefined) updateData.nationality = patch.nationality.slice(0, 80);
+  if (patch.bio !== undefined) updateData.bio = patch.bio.slice(0, 1000);
+  if (patch.workHistory !== undefined) updateData.workHistory = patch.workHistory.slice(0, 25);
+  if (patch.followedTeamIds !== undefined) updateData.followedTeamIds = patch.followedTeamIds.slice(0, 200);
+  if (patch.followedCoachIds !== undefined) updateData.followedCoachIds = patch.followedCoachIds.slice(0, 100);
+  try {
+    await updateDoc(doc(db, 'coach_directory', safeUid), updateData);
+  } catch {
+    // User might not be an approved coach yet; silently skip
+  }
+}
+
 export async function fetchApprovedCoachesDirectory(): Promise<CoachDirectoryEntry[]> {
   try {
     const q = query(
@@ -389,11 +428,17 @@ export async function fetchApprovedCoachesDirectory(): Promise<CoachDirectoryEnt
         uid: String(data.uid ?? d.id),
         displayName: String(data.displayName ?? 'Treinador'),
         coachEmail: String(data.coachEmail ?? ''),
-        licenseLevel: (data.licenseLevel as CoachLicenseLevel) ?? 'Amador',
+        licenseLevel: normalizeLicenseLevel(data.licenseLevel),
         experienceYears: Number(data.experienceYears ?? 0),
         preferredPhilosophy: (data.preferredPhilosophy as PhilosophyStyle) ?? 'balanced',
         preferredFormation: (data.preferredFormation as FormationId) ?? '2-2-2',
         assignedTeamId: typeof data.assignedTeamId === 'string' && data.assignedTeamId ? data.assignedTeamId : undefined,
+        photoURL: typeof data.photoURL === 'string' && data.photoURL ? data.photoURL : undefined,
+        nationality: typeof data.nationality === 'string' && data.nationality ? data.nationality : undefined,
+        bio: typeof data.bio === 'string' && data.bio ? data.bio : undefined,
+        workHistory: Array.isArray(data.workHistory) ? (data.workHistory as WorkHistoryItem[]) : [],
+        followedTeamIds: Array.isArray(data.followedTeamIds) ? (data.followedTeamIds as string[]) : [],
+        followedCoachIds: Array.isArray(data.followedCoachIds) ? (data.followedCoachIds as string[]) : [],
         wins: Number(data.wins ?? 0),
         draws: Number(data.draws ?? 0),
         losses: Number(data.losses ?? 0),
@@ -440,6 +485,18 @@ export async function fetchCoachMail(coachUid: string): Promise<CoachMailMessage
       where('coachUid', '==', safeUid),
       limit(150)
     );
+    const snap = await getDocs(q);
+    const out: CoachMailMessage[] = [];
+    snap.forEach((d) => out.push(mapMail(d.data(), d.id)));
+    return out.sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'coach_mail');
+  }
+}
+
+export async function fetchAllCoachMailForModerator(): Promise<CoachMailMessage[]> {
+  try {
+    const q = query(collection(db, 'coach_mail'), limit(300));
     const snap = await getDocs(q);
     const out: CoachMailMessage[] = [];
     snap.forEach((d) => out.push(mapMail(d.data(), d.id)));
@@ -571,6 +628,55 @@ export async function saveTeamTacticsToCloud(params: {
       tactics: stripUndefined(params.tactics),
       updatedByUid: toSafeDocId(params.updatedByUid),
       updatedByName: params.updatedByName.trim().slice(0, 120) || 'Treinador',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// === Shared Team Philosophies (Editable by Principal Moderator VDB2 Sports) ===
+
+export async function fetchAllTeamPhilosophies(): Promise<Record<string, ClubPhilosophy>> {
+  try {
+    const q = query(
+      collection(db, 'team_philosophies'),
+      where('teamId', '!=', ''),
+      limit(500)
+    );
+    const snap = await getDocs(q);
+    const map: Record<string, ClubPhilosophy> = {};
+    snap.forEach((d) => {
+      const data = d.data();
+      if (data && typeof data.teamId === 'string' && data.philosophy && typeof data.philosophy === 'object') {
+        const rawPhil = data.philosophy as ClubPhilosophy;
+        map[data.teamId] = {
+          ...rawPhil,
+          minLicense: normalizeLicenseLevel(rawPhil.minLicense),
+        };
+      }
+    });
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveTeamPhilosophyToCloud(params: {
+  teamId: string;
+  philosophy: ClubPhilosophy;
+  updatedByUid: string;
+}): Promise<void> {
+  const docId = toSafeDocId(params.teamId);
+  const path = `team_philosophies/${docId}`;
+  try {
+    await setDoc(doc(db, 'team_philosophies', docId), {
+      teamId: params.teamId.trim().slice(0, 128),
+      philosophy: stripUndefined({
+        ...params.philosophy,
+        minLicense: normalizeLicenseLevel(params.philosophy.minLicense),
+      }),
+      updatedByUid: toSafeDocId(params.updatedByUid),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

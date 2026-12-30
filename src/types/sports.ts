@@ -202,10 +202,9 @@ export interface TeamTactics {
 
 export type CoachLicenseLevel =
   | 'Amador'
-  | 'Licença Nacional'
-  | 'UEFA B'
-  | 'UEFA A'
-  | 'UEFA Pro';
+  | 'Iniciante'
+  | 'Profissional'
+  | 'Mestre';
 
 export type PhilosophyStyle =
   | 'possession'
@@ -532,6 +531,12 @@ export interface CoachDirectoryEntry {
   preferredPhilosophy: PhilosophyStyle;
   preferredFormation: FormationId;
   assignedTeamId?: string;
+  photoURL?: string;
+  nationality?: string;
+  bio?: string;
+  workHistory?: WorkHistoryItem[];
+  followedTeamIds?: string[];
+  followedCoachIds?: string[];
   wins?: number;
   draws?: number;
   losses?: number;
@@ -539,6 +544,8 @@ export interface CoachDirectoryEntry {
   status: 'approved';
   updatedAtIso?: string | null;
 }
+
+export type FollowTargetType = 'team' | 'coach' | 'user';
 
 export interface CoachEvaluationBreakdown {
   totalScore: number; // 0..100
@@ -552,7 +559,7 @@ export interface CoachEvaluationBreakdown {
 }
 
 export type CoachMailDirection = 'inbox' | 'sent';
-export type CoachMailCategory = 'proposal' | 'application' | 'reply' | 'system';
+export type CoachMailCategory = 'proposal' | 'application' | 'reply' | 'system' | 'notice';
 export type CoachMailDecision =
   | 'none'
   | 'pending'

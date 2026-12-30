@@ -17,14 +17,12 @@ import { useAuth } from '../lib/AuthContext';
 import { PRINCIPAL_MODERATOR_EMAIL } from '../lib/cloudSync';
 import { isValidExternalDocUrl, submitCoachApplication } from '../lib/coachSync';
 import {
-  LICENSE_LEVELS,
   PHILOSOPHY_LABELS,
   PHILOSOPHY_STYLES,
 } from '../simulation/clubPhilosophy';
 import { FORMATION_OPTIONS } from '../simulation/tactics';
 import type {
   CoachDocument,
-  CoachLicenseLevel,
   FormationId,
   Lang,
   PhilosophyStyle,
@@ -36,6 +34,7 @@ interface CoachApplicationCardProps {
   teams: Team[];
   onOpenCoachMail: () => void;
   onOpenCoachTactics: () => void;
+  onOpenCoachProfile?: () => void;
 }
 
 const DOC_TYPE_LABELS: Record<CoachDocument['type'], string> = {
@@ -55,6 +54,7 @@ export function CoachApplicationCard({
   teams,
   onOpenCoachMail,
   onOpenCoachTactics,
+  onOpenCoachProfile,
 }: CoachApplicationCardProps) {
   const { user, userProfile, coachApp, refreshCoachApp } = useAuth();
   const [formOpen, setFormOpen] = useState(false);
@@ -64,7 +64,6 @@ export function CoachApplicationCard({
 
   const [coachName, setCoachName] = useState('');
   const [nationality, setNationality] = useState('');
-  const [licenseLevel, setLicenseLevel] = useState<CoachLicenseLevel>('Licença Nacional');
   const [experienceYears, setExperienceYears] = useState<number>(2);
   const [preferredPhilosophy, setPreferredPhilosophy] = useState<PhilosophyStyle>('balanced');
   const [preferredFormation, setPreferredFormation] = useState<FormationId>('2-3-1');
@@ -83,7 +82,6 @@ export function CoachApplicationCard({
     );
     if (coachApp) {
       setNationality(coachApp.nationality || '');
-      setLicenseLevel(coachApp.licenseLevel);
       setExperienceYears(coachApp.experienceYears);
       setPreferredPhilosophy(coachApp.preferredPhilosophy);
       setPreferredFormation(coachApp.preferredFormation);
@@ -143,7 +141,6 @@ export function CoachApplicationCard({
         displayName: coachName,
         email: user.email || undefined,
         nationality,
-        licenseLevel,
         experienceYears,
         preferredPhilosophy,
         preferredFormation,
@@ -152,7 +149,7 @@ export function CoachApplicationCard({
       });
       await refreshCoachApp();
       setFormOpen(false);
-      setSuccess('Candidatura enviada! A equipa VDB2 Sports vai analisar os teus documentos.');
+      setSuccess('Candidatura enviada! A equipa VDB2 Sports vai analisar os teus documentos e atribuir a tua licença.');
     } catch {
       setError('Não foi possível submeter a candidatura. Verifica a ligação e tenta novamente.');
     } finally {
@@ -163,7 +160,7 @@ export function CoachApplicationCard({
   const mailtoExternal = `mailto:${PRINCIPAL_MODERATOR_EMAIL}?subject=${encodeURIComponent(
     `Documentos Treinador VDB2 Sports — ${coachName || user.email || ''}`
   )}&body=${encodeURIComponent(
-    `Olá equipa VDB2 Sports,\n\nSegue a documentação anexa para validação da minha conta de treinador (${user.email || ''}).\n\nLicença pretendida: ${licenseLevel}\nExperiência: ${experienceYears} ano(s)\n`
+    `Olá equipa VDB2 Sports,\n\nSegue a documentação anexa para validação da minha conta de treinador (${user.email || ''}).\n\nExperiência: ${experienceYears} ano(s)\n`
   )}`;
 
   return (
@@ -258,6 +255,16 @@ export function CoachApplicationCard({
               <Sliders className="h-3.5 w-3.5 text-[var(--orange)]" />
               <span>Estúdio de Táticas</span>
             </button>
+            {onOpenCoachProfile && (
+              <button
+                type="button"
+                onClick={onOpenCoachProfile}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-bold text-[var(--ink)] hover:border-[var(--orange)] cursor-pointer"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--orange)]" />
+                <span>Ver Perfil de Treinador</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -339,20 +346,15 @@ export function CoachApplicationCard({
               />
             </label>
 
-            <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--muted)]">
-              <span>Nível de licença</span>
-              <select
-                value={licenseLevel}
-                onChange={(e) => setLicenseLevel(e.target.value as CoachLicenseLevel)}
-                className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm font-bold text-[var(--ink)]"
-              >
-                {LICENSE_LEVELS.map((lv) => (
-                  <option key={lv} value={lv}>
-                    {lv}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="flex flex-col gap-1 text-xs font-semibold text-[var(--muted)]">
+              <span>Nível de licença (atribuído pela VDB2 Sports)</span>
+              <div className="rounded-xl border border-dashed border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs font-bold text-[var(--ink)]">
+                {coachApp ? coachApp.licenseLevel : 'Amador'} ·{' '}
+                <span className="font-normal text-[var(--muted)]">
+                  Apenas o moderador pode alterar a licença
+                </span>
+              </div>
+            </div>
 
             <label className="flex flex-col gap-1 text-xs font-semibold text-[var(--muted)]">
               <span>Anos de experiência</span>

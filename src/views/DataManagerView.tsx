@@ -10,9 +10,12 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Sliders,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { useAuth } from '../lib/AuthContext';
+import { saveTeamPhilosophyToCloud } from '../lib/coachSync';
 import {
   buildAllNews,
   editionLabel,
@@ -136,6 +139,8 @@ interface DataManagerViewProps {
   initialMatchId?: string | null;
   onUpdateUniverse: (next: UniverseData) => void;
   onClearInitialMatch?: () => void;
+  onOpenTacticsStudio?: (teamId: string) => void;
+  onDirectoryChanged?: () => void;
 }
 
 export function DataManagerView({
@@ -147,7 +152,10 @@ export function DataManagerView({
   initialMatchId = null,
   onUpdateUniverse,
   onClearInitialMatch,
+  onOpenTacticsStudio,
+  onDirectoryChanged,
 }: DataManagerViewProps) {
+  const { user } = useAuth();
   const L = TRANSLATIONS[lang];
   const M = L.manager;
   const X = EXTRA_LABELS[lang];
@@ -509,6 +517,16 @@ export function DataManagerView({
           },
         };
       }
+    }
+
+    if (updated.philosophy && user) {
+      saveTeamPhilosophyToCloud({
+        teamId: updated.id,
+        philosophy: updated.philosophy,
+        updatedByUid: user.uid,
+      }).catch(() => {
+        // Non-blocking cloud philosophy sync
+      });
     }
 
     onUpdateUniverse({
@@ -1288,14 +1306,27 @@ export function DataManagerView({
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openEditTeam(tm)}
-                  aria-label={tm.name}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] text-[var(--muted)] hover:border-[var(--orange)] hover:text-[var(--ink)] cursor-pointer"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {onOpenTacticsStudio && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTacticsStudio(tm.id)}
+                      title="Editar tática padrão e filosofia"
+                      aria-label={`Tática e filosofia de ${tm.name}`}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] text-[var(--orange)] hover:border-[var(--orange)] hover:bg-[var(--tint2)] cursor-pointer"
+                    >
+                      <Sliders className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openEditTeam(tm)}
+                    aria-label={tm.name}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] text-[var(--muted)] hover:border-[var(--orange)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -1304,7 +1335,21 @@ export function DataManagerView({
 
       {/* SUBTAB: NEWS */}
       {subTab === 'coaches' && (
-        <CoachAdminPanel lang={lang} teams={universe.teams} onNotify={notify} />
+        <CoachAdminPanel
+          lang={lang}
+          teams={universe.teams}
+          onNotify={notify}
+          onCoachAssigned={(teamId, coachName) => {
+            onUpdateUniverse({
+              ...universe,
+              updatedAt: new Date().toISOString(),
+              teams: universe.teams.map((t) =>
+                t.id === teamId ? { ...t, coach: coachName } : t
+              ),
+            });
+          }}
+          onDirectoryChanged={onDirectoryChanged}
+        />
       )}
 
       {subTab === 'news' && (

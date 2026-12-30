@@ -13,21 +13,31 @@ import type {
   WorkHistoryItem,
 } from '../types/sports';
 
+export const VDB2_OFFICIAL_EMAIL = 'vdb2sports@vdb2.coach';
+
 export const LICENSE_LEVELS: CoachLicenseLevel[] = [
   'Amador',
-  'Licença Nacional',
-  'UEFA B',
-  'UEFA A',
-  'UEFA Pro',
+  'Iniciante',
+  'Profissional',
+  'Mestre',
 ];
 
 export const LICENSE_SCORE: Record<CoachLicenseLevel, number> = {
   Amador: 25,
-  'Licença Nacional': 45,
-  'UEFA B': 65,
-  'UEFA A': 82,
-  'UEFA Pro': 100,
+  Iniciante: 50,
+  Profissional: 75,
+  Mestre: 100,
 };
+
+export function normalizeLicenseLevel(raw: unknown): CoachLicenseLevel {
+  if (raw === 'Amador' || raw === 'Iniciante' || raw === 'Profissional' || raw === 'Mestre') {
+    return raw;
+  }
+  if (raw === 'Licença Nacional') return 'Iniciante';
+  if (raw === 'UEFA B') return 'Profissional';
+  if (raw === 'UEFA A' || raw === 'UEFA Pro') return 'Mestre';
+  return 'Amador';
+}
 
 export const PHILOSOPHY_STYLES: PhilosophyStyle[] = [
   'possession',
@@ -98,6 +108,7 @@ export function getEffectiveClubPhilosophy(team: Team): ClubPhilosophy {
   if (team.philosophy) {
     return {
       ...team.philosophy,
+      minLicense: normalizeLicenseLevel(team.philosophy.minLicense),
       weights: team.philosophy.weights ?? {
         compatibility: 35,
         history: 35,
@@ -112,7 +123,7 @@ export function getEffectiveClubPhilosophy(team: Team): ClubPhilosophy {
   const isNation = team.lg === 'nations';
   const prestige = isNation ? 65 + (seed % 30) : 35 + (seed % 58);
   const minLicense: CoachLicenseLevel =
-    prestige >= 82 ? 'UEFA Pro' : prestige >= 66 ? 'UEFA A' : prestige >= 50 ? 'UEFA B' : 'Licença Nacional';
+    prestige >= 82 ? 'Mestre' : prestige >= 62 ? 'Profissional' : prestige >= 42 ? 'Iniciante' : 'Amador';
 
   return {
     style,
@@ -187,8 +198,8 @@ export function evaluateCoachApplicationForTeam({
   const teamStats = computeTeamCareerStats(universe, team);
 
   // 1) Coach history & reputation (0..100)
-  const licensePts = LICENSE_SCORE[coach.licenseLevel] ?? 35;
-  const reqLicensePts = LICENSE_SCORE[phil.minLicense] ?? 45;
+  const licensePts = LICENSE_SCORE[normalizeLicenseLevel(coach.licenseLevel)] ?? 25;
+  const reqLicensePts = LICENSE_SCORE[normalizeLicenseLevel(phil.minLicense)] ?? 50;
   const expPts = clamp((coach.experienceYears || 0) * 8.5, 10, 100);
   const w = coach.wins ?? 0;
   const d = coach.draws ?? 0;
