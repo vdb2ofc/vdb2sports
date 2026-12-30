@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:06:16.830Z",
+  "updatedAt": "2026-12-30T18:06:20.154Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -1055,19 +1055,6 @@
       "id": "n:Tolvaria",
       "c2": "#efa76b",
       "squad": []
-    },
-    {
-      "squad": [
-        "Otávio Alvar",
-        "Elias Saibro",
-        "Cleo Tronco"
-      ],
-      "lg": "nations",
-      "id": "n:Vaelin",
-      "c2": "#a05ae2",
-      "c1": "#2dbe2f",
-      "name": "Vaelin",
-      "short": "VAE"
     },
     {
       "c2": "#ffffff",
