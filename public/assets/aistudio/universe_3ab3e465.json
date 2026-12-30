@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:06:09.473Z",
+  "updatedAt": "2026-12-30T18:06:13.090Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -1046,19 +1046,6 @@
       "c2": "#949494",
       "short": "NEV",
       "id": "n:Solenne"
-    },
-    {
-      "lg": "nations",
-      "name": "Thessara",
-      "c2": "#e25a7a",
-      "squad": [
-        "Rui Duarte",
-        "Júlio Faísca",
-        "Cleo Madrugada"
-      ],
-      "id": "n:Thessara",
-      "short": "THE",
-      "c1": "#2d97be"
     },
     {
       "short": "IVF",
