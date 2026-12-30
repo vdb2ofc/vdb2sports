@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:13:42.327Z",
+  "updatedAt": "2026-12-30T18:14:31.154Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7697,14 +7697,15 @@
           "stage": "g2",
           "round": 2,
           "group": "B",
-          "home": "n:Vesperia",
+          "home": "n:Tolvaria",
           "away": "n:Karthos",
-          "date": "2027-09-19T15:00:00.000Z",
+          "date": "2027-02-11T20:00:00.000Z",
           "played": false,
           "hg": null,
           "ag": null,
           "pens": null,
-          "goals": []
+          "goals": [],
+          "stadium": "Coliseu de Wolfstone"
         },
         {
           "id": "liga-pr3z-2027-g2-C-0-9sy",
@@ -7954,7 +7955,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:13:42.327Z"
+      "updatedAt": "2026-12-30T18:14:31.154Z"
     },
     "originals-2026": {
       "compId": "originals",
