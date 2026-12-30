@@ -119,6 +119,26 @@ async function startServer() {
     });
   });
 
+  // Server-side GitHub auto-sync status (only principal moderator; never exposes token)
+  app.get('/api/github-sync/status', async (req, res) => {
+    const isMod = await verifyPrincipalModeratorToken(req.headers.authorization);
+    if (!isMod) {
+      res.status(403).json({
+        configured: false,
+        message: 'Apenas o Moderador Principal verificado pode consultar o estado do GitHub.',
+      });
+      return;
+    }
+    const token = (process.env.GITHUB_TOKEN || '').trim();
+    const repo = (process.env.GITHUB_REPO || 'vdb2ofc/vdb2sports').trim();
+    const branch = (process.env.GITHUB_BRANCH || 'main').trim();
+    res.json({
+      configured: Boolean(token),
+      repo,
+      branch,
+    });
+  });
+
   // Server-side GitHub auto-sync (only principal moderator verified via Firebase ID token)
   app.post('/api/github-sync', async (req, res) => {
     const isMod = await verifyPrincipalModeratorToken(req.headers.authorization);
@@ -139,7 +159,7 @@ async function startServer() {
       res.json({
         ok: false,
         configured: false,
-        message: 'Segredo GITHUB_TOKEN ainda não configurado no servidor.',
+        message: 'Segredo GITHUB_TOKEN ainda não detetado pelo servidor. Adiciona-o nos Segredos do projeto e reinicia a aplicação.',
       });
       return;
     }
@@ -201,10 +221,18 @@ async function startServer() {
       });
 
       if (!putRes.ok) {
+        const detail =
+          putRes.status === 401
+            ? 'O GITHUB_TOKEN está inválido ou expirado.'
+            : putRes.status === 403
+              ? 'O GITHUB_TOKEN não tem permissão "Contents: Read and write" para este repositório.'
+              : putRes.status === 404
+                ? `Repositório "${repo}" ou branch "${branch}" não encontrado (ou o token não tem acesso a ele).`
+                : `GitHub recusou a atualização (HTTP ${putRes.status}).`;
         res.status(502).json({
           ok: false,
           configured: true,
-          message: `GitHub recusou a atualização (HTTP ${putRes.status}). Verifica as permissões do GITHUB_TOKEN.`,
+          message: detail,
         });
         return;
       }

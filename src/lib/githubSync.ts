@@ -9,6 +9,25 @@ export interface GitHubSyncResult {
   message?: string;
 }
 
+export interface GitHubSyncStatus {
+  configured: boolean;
+  repo: string;
+  branch: string;
+}
+
+export async function getGitHubSyncStatus(user: User): Promise<GitHubSyncStatus | null> {
+  try {
+    const idToken = await user.getIdToken();
+    const res = await fetch('/api/github-sync/status', {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as GitHubSyncStatus;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Sends a snapshot of the official universe data to the server-side
  * `/api/github-sync` route, which commits it to GitHub using the server's

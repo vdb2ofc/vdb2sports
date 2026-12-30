@@ -103,6 +103,7 @@ export default function App() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [coachesDirectory, setCoachesDirectory] = useState<CoachDirectoryEntry[]>([]);
   const [tacticsTargetTeamId, setTacticsTargetTeamId] = useState<string | null>(null);
+  const [ghToast, setGhToast] = useState<{ ok: boolean; msg: string; url?: string } | null>(null);
   const publicSyncRanRef = useRef(false);
   const tacticsOverridesRef = useRef<Record<string, TeamTactics>>({});
   const philosophiesRef = useRef<Record<string, ClubPhilosophy>>({});
@@ -271,11 +272,19 @@ export default function App() {
     }
     ghSyncTimerRef.current = window.setTimeout(() => {
       ghSyncTimerRef.current = null;
-      syncUniverseToGitHub(user, next, `Atualização VDB2 Sports (${new Date().toISOString()})`).catch(
-        () => {
-          // Best-effort silent background sync; server responds honestly if GITHUB_TOKEN is missing
-        }
-      );
+      syncUniverseToGitHub(user, next, `Atualização VDB2 Sports (${new Date().toISOString()})`)
+        .then((res) => {
+          if (res.ok) {
+            setGhToast({ ok: true, msg: 'Guardado no GitHub', url: res.commitUrl });
+            window.setTimeout(() => setGhToast(null), 5000);
+          } else if (res.configured) {
+            setGhToast({ ok: false, msg: res.message || 'Erro ao guardar no GitHub.' });
+            window.setTimeout(() => setGhToast(null), 6500);
+          }
+        })
+        .catch(() => {
+          // Non-blocking background sync
+        });
     }, 2500);
   };
 
@@ -619,6 +628,29 @@ export default function App() {
           onOpenProfile={() => navigate('perfil')}
           onClose={() => setAccountOpen(false)}
         />
+      )}
+
+      {isModerator && ghToast && (
+        <div
+          role="status"
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-xs font-bold shadow-lg ${
+            ghToast.ok
+              ? 'border-emerald-500/40 bg-[var(--surface)] text-emerald-700 dark:text-emerald-300'
+              : 'border-[var(--orange)]/50 bg-[var(--surface)] text-[var(--orange-ink)]'
+          }`}
+        >
+          <span>{ghToast.msg}</span>
+          {ghToast.url && (
+            <a
+              href={ghToast.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline"
+            >
+              Ver
+            </a>
+          )}
+        </div>
       )}
     </div>
   );

@@ -1,13 +1,15 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarPlus,
   Check,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Sliders,
@@ -16,6 +18,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext';
 import { saveTeamPhilosophyToCloud } from '../lib/coachSync';
+import {
+  getGitHubSyncStatus,
+  syncUniverseToGitHub,
+  type GitHubSyncResult,
+  type GitHubSyncStatus,
+} from '../lib/githubSync';
 import {
   buildAllNews,
   editionLabel,
@@ -203,7 +211,41 @@ export function DataManagerView({
   const [toast, setToast] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [ghStatus, setGhStatus] = useState<GitHubSyncStatus | null>(null);
+  const [ghBusy, setGhBusy] = useState(false);
+  const [ghResult, setGhResult] = useState<GitHubSyncResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (subTab !== 'github' || !user) return;
+    let active = true;
+    getGitHubSyncStatus(user).then((st) => {
+      if (active) setGhStatus(st);
+    });
+    return () => {
+      active = false;
+    };
+  }, [subTab, user]);
+
+  const handleTestGitHubSync = async () => {
+    if (!user) return;
+    setGhBusy(true);
+    setGhResult(null);
+    try {
+      const res = await syncUniverseToGitHub(
+        user,
+        universe,
+        `Teste manual VDB2 Sports (${new Date().toISOString()})`
+      );
+      setGhResult(res);
+      setGhStatus((prev) =>
+        prev ? { ...prev, configured: res.configured } : prev
+      );
+      if (res.ok) notify('Guardado no GitHub!');
+    } finally {
+      setGhBusy(false);
+    }
+  };
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -1569,6 +1611,73 @@ export function DataManagerView({
       {/* SUBTAB: GITHUB & FILES */}
       {subTab === 'github' && (
         <div className="space-y-6">
+          {/* GitHub Auto-Sync Check & Manual Test */}
+          <section className="space-y-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="font-display text-xl font-extrabold text-[var(--ink)]">
+                  Sincronização automática com o GitHub
+                </h2>
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  Repositório:{' '}
+                  <span className="font-mono-num font-bold text-[var(--ink)]">
+                    {ghStatus?.repo || 'vdb2ofc/vdb2sports'}
+                  </span>{' '}
+                  · Branch:{' '}
+                  <span className="font-mono-num font-bold text-[var(--ink)]">
+                    {ghStatus?.branch || 'main'}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={ghBusy || !user}
+                onClick={() => void handleTestGitHubSync()}
+                className="inline-flex items-center gap-2 rounded-xl bg-[var(--yellow)] px-4 py-2 text-xs font-bold text-[var(--on-accent)] hover:brightness-95 disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${ghBusy ? 'animate-spin' : ''}`} />
+                <span>{ghBusy ? 'A testar...' : 'Testar e sincronizar agora'}</span>
+              </button>
+            </div>
+
+            {ghStatus && (
+              <div
+                className={`rounded-xl px-4 py-3 text-xs font-semibold ${
+                  ghStatus.configured
+                    ? 'bg-[var(--ok-bg)] text-[var(--ok)]'
+                    : 'border border-[var(--orange)]/40 bg-[var(--tint2)] text-[var(--orange-ink)]'
+                }`}
+              >
+                {ghStatus.configured
+                  ? 'GITHUB_TOKEN detetado no servidor. Clica em "Testar e sincronizar agora" para confirmar que o GitHub aceita gravações.'
+                  : 'O servidor ainda não detetou o segredo GITHUB_TOKEN. Verifica se o guardaste nos Segredos do projeto com o nome exato GITHUB_TOKEN.'}
+              </div>
+            )}
+
+            {ghResult && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3 text-xs font-semibold ${
+                  ghResult.ok
+                    ? 'bg-[var(--ok-bg)] text-[var(--ok)]'
+                    : 'border border-[var(--orange)]/40 bg-[var(--tint2)] text-[var(--orange-ink)]'
+                }`}
+              >
+                <span>{ghResult.message}</span>
+                {ghResult.ok && ghResult.commitUrl && (
+                  <a
+                    href={ghResult.commitUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 underline"
+                  >
+                    <span>Ver commit no GitHub</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
+              </div>
+            )}
+          </section>
+
           {/* Site Branding Editor */}
           <form
             onSubmit={handleSaveBranding}
