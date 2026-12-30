@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:22:48.826Z",
+  "updatedAt": "2026-12-30T18:24:01.512Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7864,12 +7864,13 @@
           "group": null,
           "home": null,
           "away": null,
-          "date": "2027-10-10T17:00:00.000Z",
+          "date": "2027-02-24T18:00:00.000Z",
           "played": false,
           "hg": null,
           "ag": null,
           "pens": null,
-          "goals": []
+          "goals": [],
+          "stadium": "Estádio Marsen |V"
         },
         {
           "id": "liga-pr3z-2027-sf-1-l1-9sy",
@@ -7965,7 +7966,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:22:48.826Z"
+      "updatedAt": "2026-12-30T18:24:01.512Z"
     },
     "originals-2026": {
       "compId": "originals",
