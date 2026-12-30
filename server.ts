@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'child_process';
+import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
@@ -107,7 +108,27 @@ async function verifyPrincipalModeratorToken(authHeader?: string): Promise<boole
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '6mb' }));
+  app.use(express.json({ limit: '15mb' }));
+
+  app.use('/api', (err: { status?: number; type?: string }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      res.status(413).json({
+        ok: false,
+        configured: Boolean((process.env.GITHUB_TOKEN || '').trim()),
+        message: 'Os dados do site excederam o limite de tamanho para envio ao GitHub (15 MB).',
+      });
+      return;
+    }
+    if (err?.type === 'entity.parse.failed' || err?.status === 400) {
+      res.status(400).json({
+        ok: false,
+        configured: Boolean((process.env.GITHUB_TOKEN || '').trim()),
+        message: 'Formato de dados inválido enviado ao servidor.',
+      });
+      return;
+    }
+    next(err);
+  });
 
   // Relay health endpoint so the client knows if automatic server-side RTMP streaming is available
   app.get('/api/stream/health', (_req, res) => {

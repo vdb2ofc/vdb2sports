@@ -1643,14 +1643,18 @@ export function DataManagerView({
             {ghStatus && (
               <div
                 className={`rounded-xl px-4 py-3 text-xs font-semibold ${
-                  ghStatus.configured
-                    ? 'bg-[var(--ok-bg)] text-[var(--ok)]'
-                    : 'border border-[var(--orange)]/40 bg-[var(--tint2)] text-[var(--orange-ink)]'
+                  ghStatus.error
+                    ? 'border border-[var(--orange)]/40 bg-[var(--tint2)] text-[var(--orange-ink)]'
+                    : ghStatus.configured
+                      ? 'bg-[var(--ok-bg)] text-[var(--ok)]'
+                      : 'border border-[var(--orange)]/40 bg-[var(--tint2)] text-[var(--orange-ink)]'
                 }`}
               >
-                {ghStatus.configured
-                  ? 'GITHUB_TOKEN detetado no servidor. Clica em "Testar e sincronizar agora" para confirmar que o GitHub aceita gravações.'
-                  : 'O servidor ainda não detetou o segredo GITHUB_TOKEN. Verifica se o guardaste nos Segredos do projeto com o nome exato GITHUB_TOKEN.'}
+                {ghStatus.error
+                  ? ghStatus.error
+                  : ghStatus.configured
+                    ? 'GITHUB_TOKEN detetado no servidor. Clica em "Testar e sincronizar agora" para confirmar que o GitHub aceita gravações.'
+                    : 'O servidor ainda não detetou o segredo GITHUB_TOKEN. Verifica se o guardaste nos Segredos do projeto com o nome exato GITHUB_TOKEN.'}
               </div>
             )}
 
