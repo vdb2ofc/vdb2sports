@@ -145,6 +145,33 @@ export default function App() {
   }, [universe.branding?.siteName]);
 
   useEffect(() => {
+    const rawLogo = universe.branding?.siteLogoUrl?.trim();
+    const safeLogo =
+      rawLogo &&
+      (/^(https?:\/\/|data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,|\.\/|\/)/i.test(rawLogo))
+        ? rawLogo
+        : './favicon.svg';
+
+    const updateIcon = (rel: string) => {
+      let link = document.querySelector(`link[rel="${rel}"]`) as HTMLLinkElement | null;
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = rel;
+        document.head.appendChild(link);
+      }
+      link.href = safeLogo;
+      if (safeLogo.endsWith('.svg') || safeLogo.startsWith('data:image/svg+xml')) {
+        link.type = 'image/svg+xml';
+      } else {
+        link.removeAttribute('type');
+      }
+    };
+
+    updateIcon('icon');
+    updateIcon('apple-touch-icon');
+  }, [universe.branding?.siteLogoUrl]);
+
+  useEffect(() => {
     const onHash = () => {
       setView(getHashView());
     };
