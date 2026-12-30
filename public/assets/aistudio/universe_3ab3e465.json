@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:10:33.982Z",
+  "updatedAt": "2026-12-30T18:11:52.584Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -7652,14 +7652,15 @@
           "stage": "g1",
           "round": 1,
           "group": "C",
-          "home": "n:Solenne",
-          "away": "n:Nordheim",
-          "date": "2027-09-12T15:00:00.000Z",
+          "home": "n:Marenta",
+          "away": "n:Solenne",
+          "date": "2027-02-09T16:00:00.000Z",
           "played": false,
           "hg": null,
           "ag": null,
           "pens": null,
-          "goals": []
+          "goals": [],
+          "stadium": "Estádio 1396"
         },
         {
           "id": "liga-pr3z-2027-g1-D-0-9sy",
@@ -7951,7 +7952,7 @@
       "champion": null,
       "finished": false,
       "isCustom": true,
-      "updatedAt": "2026-12-30T18:05:23.290Z"
+      "updatedAt": "2026-12-30T18:11:52.584Z"
     },
     "originals-2026": {
       "compId": "originals",
