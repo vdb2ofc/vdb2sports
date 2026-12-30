@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:06:23.890Z",
+  "updatedAt": "2026-12-30T18:06:28.063Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -942,19 +942,6 @@
       "id": "n:Brumel",
       "lg": "nations",
       "squad": []
-    },
-    {
-      "short": "DRA",
-      "c1": "#be2d9f",
-      "name": "Draskovia",
-      "id": "n:Draskovia",
-      "c2": "#81e25a",
-      "squad": [
-        "Elias Néctar",
-        "Tiago Tição",
-        "Nuno Ocre"
-      ],
-      "lg": "nations"
     },
     {
       "c1": "#1106ac",
