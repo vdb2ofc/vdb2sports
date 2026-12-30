@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T18:06:00.581Z",
+  "updatedAt": "2026-12-30T18:06:05.096Z",
   "competitions": [
     {
       "fmt": "cup",
@@ -1015,19 +1015,6 @@
       "c2": "#ffffff",
       "c1": "#73ff00",
       "squad": []
-    },
-    {
-      "short": "PYR",
-      "c1": "#be9a2d",
-      "name": "Pyrelia",
-      "c2": "#5ac0e2",
-      "id": "n:Pyrelia",
-      "lg": "nations",
-      "squad": [
-        "Bruna Ocre",
-        "Pedro Magma",
-        "Yara Norte"
-      ]
     },
     {
       "lg": "nations",
